@@ -100,3 +100,8 @@ test-copy-last-x: $(BUILD)/nvrm.o | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_copy_last_x.o test_copy_last_x.asm
 	$(LD) $(LDFLAGS) -o $(BUILD)/test_copy_last_x $(BUILD)/nvrm.o $(BUILD)/test_copy_last_x.o
 	$(BUILD)/test_copy_last_x
+
+test-rmsnorm: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_rmsnorm_batch_outf16.o test_rmsnorm_batch_outf16.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_rmsnorm_batch_outf16 $(BUILD)/nvrm.o $(BUILD)/test_rmsnorm_batch_outf16.o
+	$(BUILD)/test_rmsnorm_batch_outf16

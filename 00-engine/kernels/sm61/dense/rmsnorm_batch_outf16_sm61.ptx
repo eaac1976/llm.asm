@@ -1,0 +1,131 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_rmsnorm_batch_outf16(
+    .param .u64 out_va,
+    .param .u64 in_x_va,
+    .param .u64 norm_w_va,
+    .param .u64 state_va,
+    .param .u32 dim,
+    .param .f32 eps,
+    .param .f32 inv_dim
+)
+{
+    .shared .align 4 .f32 smem[8];
+    .reg .pred  %p<4>;
+    .reg .u32   %tidx, %bid, %lane, %warp, %dim, %off, %idx, %nbytes, %smem_base, %smem_ptr;
+    .reg .u64   %out_base, %in_base, %w_base, %in_ptr, %w_ptr, %out_ptr, %boff;
+    .reg .f32   %sum, %tmp, %x0, %x1, %x2, %x3, %w0, %w1, %w2, %w3, %eps, %inv_dim, %rrms;
+    .reg .b16   %h0, %h1, %h2, %h3;
+
+    ld.param.u64 %out_base,  [out_va];
+    ld.param.u64 %in_base,   [in_x_va];
+    ld.param.u64 %w_base,    [norm_w_va];
+    ld.param.u32 %dim,       [dim];
+    ld.param.f32 %eps,       [eps];
+    ld.param.f32 %inv_dim,   [inv_dim];
+
+    mov.u32 %tidx, %tid.x;
+    mov.u32 %bid,  %ctaid.x;
+    mov.u32 %lane, %laneid;
+    shr.u32 %warp, %tidx, 5;
+
+    // Row base for in_x: in_x + (bid * dim) * 4
+    mul.lo.u32 %idx, %bid, %dim;
+    mul.wide.u32 %boff, %idx, 4;
+    add.u64 %in_base, %in_base, %boff;
+
+    // Pass 1: 128-bit vectorized sum_sq (4 floats/thread, step +1024)
+    mov.f32 %sum, 0f00000000;
+    shl.b32 %off, %tidx, 2;
+SS_LOOP:
+    setp.lt.u32 %p1, %off, %dim;
+    @!%p1 bra SS_DONE;
+    mul.wide.u32 %boff, %off, 4;
+    add.u64 %in_ptr, %in_base, %boff;
+    ld.global.v4.f32 {%x0, %x1, %x2, %x3}, [%in_ptr];
+    fma.rn.f32 %sum, %x0, %x0, %sum;
+    fma.rn.f32 %sum, %x1, %x1, %sum;
+    fma.rn.f32 %sum, %x2, %x2, %sum;
+    fma.rn.f32 %sum, %x3, %x3, %sum;
+    add.u32 %off, %off, 1024;
+    bra SS_LOOP;
+SS_DONE:
+
+    // Warp butterfly reduction
+    shfl.sync.bfly.b32 %tmp, %sum, 16, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+    shfl.sync.bfly.b32 %tmp, %sum,  8, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+    shfl.sync.bfly.b32 %tmp, %sum,  4, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+    shfl.sync.bfly.b32 %tmp, %sum,  2, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+    shfl.sync.bfly.b32 %tmp, %sum,  1, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+
+    setp.eq.u32 %p2, %lane, 0;
+    shl.b32 %nbytes, %warp, 2;
+    mov.u32 %smem_base, smem;
+    add.u32 %smem_ptr, %smem_base, %nbytes;
+    @%p2 st.shared.f32 [%smem_ptr], %sum;
+    bar.sync 0;
+
+    // Warp 0 reduces 8 warp sums and computes rrms
+    setp.lt.u32 %p3, %tidx, 32;
+    @!%p3 bra SKIP_W0;
+    ld.shared.f32 %x0, [smem + 0];
+    ld.shared.f32 %x1, [smem + 4];
+    ld.shared.f32 %x2, [smem + 8];
+    ld.shared.f32 %x3, [smem + 12];
+    add.f32 %sum, %x0, %x1;
+    add.f32 %tmp, %x2, %x3;
+    add.f32 %sum, %sum, %tmp;
+    ld.shared.f32 %x0, [smem + 16];
+    ld.shared.f32 %x1, [smem + 20];
+    ld.shared.f32 %x2, [smem + 24];
+    ld.shared.f32 %x3, [smem + 28];
+    add.f32 %tmp, %x0, %x1;
+    add.f32 %x2,  %x2, %x3;
+    add.f32 %tmp, %tmp, %x2;
+    add.f32 %sum, %sum, %tmp;
+    fma.rn.f32 %sum, %sum, %inv_dim, %eps;
+    rsqrt.approx.f32 %rrms, %sum;
+    @%p2 st.shared.f32 [smem + 0], %rrms;
+SKIP_W0:
+    bar.sync 0;
+    ld.shared.f32 %rrms, [smem + 0];
+
+    // Pass 2: 128-bit load x & w, normalize, convert to FP16, 64-bit store
+    shl.b32 %off, %tidx, 2;
+    mad.lo.u32 %idx, %bid, %dim, %off;
+    mul.wide.u32 %boff, %idx, 2;
+    add.u64 %out_ptr, %out_base, %boff;
+ST_LOOP:
+    setp.lt.u32 %p1, %off, %dim;
+    @!%p1 bra DONE;
+    mul.wide.u32 %boff, %off, 4;
+    add.u64 %in_ptr, %in_base, %boff;
+    add.u64 %w_ptr,  %w_base,  %boff;
+    ld.global.v4.f32 {%x0, %x1, %x2, %x3}, [%in_ptr];
+    ld.global.v4.f32 {%w0, %w1, %w2, %w3}, [%w_ptr];
+    mul.f32 %x0, %x0, %rrms;
+    mul.f32 %x1, %x1, %rrms;
+    mul.f32 %x2, %x2, %rrms;
+    mul.f32 %x3, %x3, %rrms;
+    mul.f32 %x0, %x0, %w0;
+    mul.f32 %x1, %x1, %w1;
+    mul.f32 %x2, %x2, %w2;
+    mul.f32 %x3, %x3, %w3;
+    cvt.rn.f16.f32 %h0, %x0;
+    cvt.rn.f16.f32 %h1, %x1;
+    cvt.rn.f16.f32 %h2, %x2;
+    cvt.rn.f16.f32 %h3, %x3;
+    st.global.v4.b16 [%out_ptr], {%h0, %h1, %h2, %h3};
+    add.u32 %off, %off, 1024;
+    add.u64 %out_ptr, %out_ptr, 2048;
+    bra ST_LOOP;
+DONE:
+    ret;
+}
