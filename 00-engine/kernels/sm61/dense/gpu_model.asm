@@ -1,3 +1,4 @@
+extern gpu_set_program_region
 ; GPU model initialization, native weight staging and QMD construction.
 ; Model parameters and tensor spans come from GGUF or the ASMBIN v2 header.
 ; Decode and batched prefill share a head-major persistent KV cache.
@@ -336,12 +337,10 @@ patch_qmd_kernel:
     sub     eax, [rel g_gmod + GMOD_VRAM_CODE]
     mov     [rdi + 28*4], eax
 %endif
-    mov     [rdi + 48*4], esi
-    mov     rax, rsi
-    shr     rax, 32
-    and     eax, 0x1ffff
-    mov     [rdi + 49*4], eax
-    mov     dword [rdi + 31*4], (QMD_SASS_SM70 << 24)
+    mov     eax, esi
+    sub     eax, [rel g_gmod + GMOD_VRAM_CODE]
+    mov     [rdi + 8*4], eax            ; QMDv02_01 DW8: 32-bit PROGRAM_OFFSET
+    mov     dword [rdi + 31*4], 0       ; SASS_VERSION = 0 for Pascal V02_01
     mov     eax, r10d
     shr     eax, 8
     and     eax, 0x1ff
@@ -401,26 +400,15 @@ alloc_qmd_slot:
     mov     r9d, r15d
     call    gpu_fill_qmd_base
 
-    ; Set grid_x (dw12) and block_x (dw18[31:16] | QMD_VERSION_V02_02)
+    ; Set grid_x (dw12) and block_x (dw18[31:16] | QMDP_VERSION_V02_01)
     mov     [rbx + 12*4], r12d
     mov     eax, r13d
     shl     eax, 16
-    or      eax, QMD_VERSION_V02_02
+    or      eax, QMDP_VERSION_V02_01
     mov     [rbx + 18*4], eax
 
-    ; Batched prefill QMDs use uniform 64KB SMEM carveout (smem_cfg=17)
-    ; while decode stays 32KB SMEM / 96KB L1 (smem_cfg=9) on Volta GV100!
+    ; Pascal QMDv02_01 does not use Volta's smem_cfg carveout bits
     pop     rdi
-    cmp     rdi, [bp_slot_base]
-    jb      .slot_cfg_done
-    mov     eax, [rbx + 17*4]
-    and     eax, ~(0x7f << 18)
-    or      eax, (17 << 18)
-    mov     [rbx + 17*4], eax
-    mov     eax, [rbx + 20*4]
-    and     eax, ~(0x7f << 17)
-    or      eax, (17 << 17)
-    mov     [rbx + 20*4], eax
 .slot_cfg_done:
 
     mov     rax, rbx
@@ -444,7 +432,7 @@ bake_selection_tail:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rcx, [rbp + GMOD_STATE_VA]
-    mov     [rdx + 0x168], rcx
+    mov     [rdx + 0x148], rcx
     jmp     .publish
 .sample:
     lea     rsi, [rel k_sample_candidates]
@@ -456,20 +444,20 @@ bake_selection_tail:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rcx, [rbp + GMOD_VA_LOGITS]
-    mov     [rdx + 0x168], rcx
+    mov     [rdx + 0x148], rcx
     mov     rcx, [sample_scores]
-    mov     [rdx + 0x170], rcx
+    mov     [rdx + 0x150], rcx
     mov     rcx, [sample_masks]
-    mov     [rdx + 0x178], rcx
+    mov     [rdx + 0x158], rcx
     mov     ecx, [rbx + CTX_VOCAB_SIZE]
-    mov     [rdx + 0x180], ecx
+    mov     [rdx + 0x160], ecx
     ; Every partition supplies one witness. For a penalty >= 1, its lowest
     ; possible adjusted score is bound/r (positive) or bound*r (negative).
     ; Round the reciprocal down to keep ties after FP32 division.
     mov     r9d, __float32__(1.0)
-    mov     [rdx + 0x188], r9d
+    mov     [rdx + 0x168], r9d
     mov     r8d, [sample_penalty]
-    mov     [rdx + 0x18c], r8d
+    mov     [rdx + 0x16c], r8d
     mov     ecx, 0xff800000
     cmp     r8d, r9d
     jb      .cap
@@ -478,7 +466,7 @@ bake_selection_tail:
     vdivss  xmm0, xmm0, [sample_penalty]
     vmovd   r9d, xmm0
     dec     r9d
-    mov     [rdx + 0x188], r9d
+    mov     [rdx + 0x168], r9d
 .check_k:
     cmp     qword [sample_k], 64
     ja      .cap
@@ -492,11 +480,11 @@ bake_selection_tail:
 %ifdef VERIFY_DENSE_SAMPLING
     mov     ecx, 0xff800000              ; Differential test of the sparse GPU filter.
 %endif
-    mov     [rdx + 0x184], ecx
+    mov     [rdx + 0x164], ecx
 .publish:
     mov     dword [rax + 11*4], QMD_DW11_SYSMEMBAR
     mov     rcx, [argmax_scratch]
-    mov     [rdx + 0x160], rcx
+    mov     [rdx + 0x140], rcx
     ret
 
 ; ----------------------------------------------------------------------------
@@ -893,20 +881,20 @@ bake_decode_matvec:
     mov     rcx, 128
     mov     r9d, 0x400
     call    alloc_qmd_slot              ; rdx = cbuf0
-    mov     [rdx + 0x160], r12          ; y_va
-    mov     [rdx + 0x168], r13          ; w_va
+    mov     [rdx + 0x140], r12          ; y_va
+    mov     [rdx + 0x148], r13          ; w_va
     lea     rax, [rel g_gmod]
     mov     rcx, [rax + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x170], rcx          ; xq_va
-    mov     [rdx + 0x178], r15d         ; M
+    mov     [rdx + 0x150], rcx          ; xq_va
+    mov     [rdx + 0x158], r15d         ; M
     mov     ecx, [rsp + 8]              ; K
-    mov     [rdx + 0x17c], ecx
+    mov     [rdx + 0x15c], ecx
     mov     ecx, [rel arg_stride]
-    mov     [rdx + 0x180], ecx
+    mov     [rdx + 0x160], ecx
     mov     ecx, [rel arg_add]
-    mov     [rdx + 0x184], ecx
+    mov     [rdx + 0x164], ecx
     mov     rcx, [rax + GMOD_VA_PX_SC]
-    mov     [rdx + 0x188], rcx          ; xds_va
+    mov     [rdx + 0x168], rcx          ; xds_va
     jmp     .done_alloc
 
 .do_alloc:
@@ -914,16 +902,16 @@ bake_decode_matvec:
     mov     rcx, 128
     mov     r9d, 0x400
     call    alloc_qmd_slot              ; rdx = cbuf0
-    mov     [rdx + 0x160], r12          ; y_va
-    mov     [rdx + 0x168], r13          ; w_va
-    mov     [rdx + 0x170], r14          ; x_va
-    mov     [rdx + 0x178], r15d         ; M
+    mov     [rdx + 0x140], r12          ; y_va
+    mov     [rdx + 0x148], r13          ; w_va
+    mov     [rdx + 0x150], r14          ; x_va
+    mov     [rdx + 0x158], r15d         ; M
     mov     eax, [rsp + 8]              ; K
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     eax, [rel arg_stride]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     mov     eax, [rel arg_add]
-    mov     [rdx + 0x184], eax
+    mov     [rdx + 0x164], eax
 
 .done_alloc:
     add     rsp, 16
@@ -968,21 +956,21 @@ bake_bp_gemm:
     mov     r8d, 80
     mov     r9d, 0x4800
     call    alloc_qmd_slot
-    mov     [rdx + 0x160], r12
-    mov     [rdx + 0x168], r13
+    mov     [rdx + 0x140], r12
+    mov     [rdx + 0x148], r13
     mov     rax, [rbp + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     rax, [rbp + GMOD_VA_PX_SC]
-    mov     [rdx + 0x178], rax
+    mov     [rdx + 0x158], rax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x180], rax
-    mov     [rdx + 0x188], r15d         ; M
+    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x168], r15d         ; M
     mov     eax, [rsp]
-    mov     [rdx + 0x18c], eax          ; K
+    mov     [rdx + 0x16c], eax          ; K
     mov     eax, [rel arg_stride]
-    mov     [rdx + 0x190], eax
+    mov     [rdx + 0x170], eax
     mov     eax, [rel arg_add]
-    mov     [rdx + 0x194], eax
+    mov     [rdx + 0x174], eax
 
     mov     edi, [rsp + 8]
     mov     esi, BP_PATCH_GEMM_Q8
@@ -1009,22 +997,22 @@ bake_bp_gemm:
     mov     ecx, r15d
     shr     ecx, 6                      ; static grid_y = M / 64 (swizzled!)
     mov     [rax + 13*4], ecx
-    mov     [rdx + 0x160], r12          ; Y_va
-    mov     [rdx + 0x168], r13          ; W_va
+    mov     [rdx + 0x140], r12          ; Y_va
+    mov     [rdx + 0x148], r13          ; W_va
     mov     rax, [rel packed_f16_va]
-    mov     [rdx + 0x170], rax          ; X in HMMA B-fragment order
+    mov     [rdx + 0x150], rax          ; X in HMMA B-fragment order
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x178], rax          ; state_va
-    mov     [rdx + 0x180], r15d         ; M
+    mov     [rdx + 0x158], rax          ; state_va
+    mov     [rdx + 0x160], r15d         ; M
     mov     eax, [rsp]
-    mov     [rdx + 0x184], eax          ; K
+    mov     [rdx + 0x164], eax          ; K
     mov     eax, [rel arg_stride]
-    mov     [rdx + 0x188], eax          ; W_row_stride
+    mov     [rdx + 0x168], eax          ; W_row_stride
     mov     eax, [rel arg_add]
-    mov     [rdx + 0x18c], eax          ; add_res
+    mov     [rdx + 0x16c], eax          ; add_res
     mov     eax, [rel arg_ldy]
-    mov     [rdx + 0x190], eax          ; ldY (0 -> M)
-    mov     dword [rdx + 0x194], 1
+    mov     [rdx + 0x170], eax          ; ldY (0 -> M)
+    mov     dword [rdx + 0x174], 1
 
     mov     edi, [rsp + 8]
     mov     esi, BP_PATCH_GEMM_KQUANT
@@ -1064,20 +1052,20 @@ bake_bp_rmsnorm_q8:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_PX_SC]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_PX]
-    mov     [rdx + 0x170], rax
-    mov     [rdx + 0x178], r13
+    mov     [rdx + 0x150], rax
+    mov     [rdx + 0x158], r13
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x180], rax
+    mov     [rdx + 0x160], rax
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x188], eax
+    mov     [rdx + 0x168], eax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x18c], eax
+    mov     [rdx + 0x16c], eax
     mov     eax, [rbp + GMOD_INV_DIM]
-    mov     [rdx + 0x190], eax
+    mov     [rdx + 0x170], eax
     mov     rdi, r12
     sub     rdi, [rel bp_slot_base]
     mov     esi, BP_PATCH_GX_BPAD
@@ -1109,18 +1097,18 @@ bake_bp_rmsnorm_f16:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rel packed_f16_va]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_PX]
-    mov     [rdx + 0x168], rax
-    mov     [rdx + 0x170], r13
+    mov     [rdx + 0x148], rax
+    mov     [rdx + 0x150], r13
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x178], rax
+    mov     [rdx + 0x158], rax
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x184], eax
+    mov     [rdx + 0x164], eax
     mov     eax, [rbp + GMOD_INV_DIM]
-    mov     [rdx + 0x188], eax
+    mov     [rdx + 0x168], eax
     mov     rdi, r12
     sub     rdi, [rel bp_slot_base]
     mov     esi, BP_PATCH_GX_B
@@ -1871,17 +1859,17 @@ gpu_model_init:
     mov     r9d, 0x400                  ; shmem
     call    alloc_qmd_slot              ; rdx = cbuf0
     mov     rax, [rbp + GMOD_VRAM_EMB]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_X]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_STATE_VA]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x178], eax
+    mov     [rdx + 0x158], eax
     mov     eax, [rel emb_stride]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x180], rax
+    mov     [rdx + 0x160], rax
     inc     qword [rsp + 168]
 
     ; --- Layer Loop: bake native Q8_0 / Q4_K / Q6_K decode slots per layer ---
@@ -1913,17 +1901,17 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_XB]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_X]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, %1
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x178], eax
+    mov     [rdx + 0x158], eax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     eax, [rbp + GMOD_INV_DIM]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     inc     qword [rsp + 168]
 %endmacro
 
@@ -1938,21 +1926,21 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_XB]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_X]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, %1
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x178], eax
+    mov     [rdx + 0x158], eax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     eax, [rbp + GMOD_INV_DIM]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     mov     rax, [rbp + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x188], rax
+    mov     [rdx + 0x168], rax
     mov     rax, [rbp + GMOD_VA_PX_SC]
-    mov     [rdx + 0x190], rax
+    mov     [rdx + 0x170], rax
     inc     qword [rsp + 168]
 %endmacro
 
@@ -1967,13 +1955,13 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_PX_SC]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, %1
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     rax, %2
-    mov     [rdx + 0x178], eax
+    mov     [rdx + 0x158], eax
     inc     qword [rsp + 168]
 %endmacro
 
@@ -1997,22 +1985,22 @@ gpu_model_init:
     mov     r9d, 0x1200
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_Q]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rel li_w_q]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_X]
-    mov     [rdx + 0x170], rax
-    mov     [rdx + 0x178], r14d
+    mov     [rdx + 0x150], rax
+    mov     [rdx + 0x158], r14d
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     eax, [rel li_str_q]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     mov     rax, [rel li_in_norm]
-    mov     [rdx + 0x190], rax
+    mov     [rdx + 0x170], rax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x198], eax
+    mov     [rdx + 0x178], eax
     mov     eax, [rbp + GMOD_INV_DIM]
-    mov     [rdx + 0x19c], eax
+    mov     [rdx + 0x17c], eax
     inc     qword [rsp + 168]
     jmp     .dec_qkv_done
 
@@ -2145,41 +2133,41 @@ gpu_model_init:
     mov     r9d, 0x2800
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_ATT_OUT]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_Q]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_K]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     rax, [rbp + GMOD_VA_V]
-    mov     [rdx + 0x178], rax
+    mov     [rdx + 0x158], rax
     mov     rax, [rel li_q_norm]
-    mov     [rdx + 0x180], rax
+    mov     [rdx + 0x160], rax
     mov     rax, [rel li_k_norm]
-    mov     [rdx + 0x188], rax
+    mov     [rdx + 0x168], rax
     mov     rax, [rsp + 240]            ; k_cache_l
-    mov     [rdx + 0x190], rax
+    mov     [rdx + 0x170], rax
     mov     rax, [rsp + 248]            ; v_cache_l
-    mov     [rdx + 0x198], rax
+    mov     [rdx + 0x178], rax
     mov     rax, [rbp + GMOD_VRAM_ROPE_COS]
-    mov     [rdx + 0x1a0], rax
+    mov     [rdx + 0x180], rax
     mov     rax, [rbp + GMOD_VRAM_ROPE_SIN]
-    mov     [rdx + 0x1a8], rax
+    mov     [rdx + 0x188], rax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x1b0], rax
+    mov     [rdx + 0x190], rax
     mov     eax, [rbp + GMOD_KV_HEAD_STRIDE]
-    mov     [rdx + 0x1b8], eax
+    mov     [rdx + 0x198], eax
     mov     eax, [rbp + GMOD_GQA_RECIP]
-    mov     [rdx + 0x1bc], eax
+    mov     [rdx + 0x19c], eax
     mov     eax, [rbp + GMOD_ATT_SCALE]
-    mov     [rdx + 0x1c0], eax
+    mov     [rdx + 0x1a0], eax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x1c4], eax
+    mov     [rdx + 0x1a4], eax
     mov     eax, [rbp + GMOD_INV_HDIM]
-    mov     [rdx + 0x1c8], eax
+    mov     [rdx + 0x1a8], eax
     mov     eax, [gqa_group]
-    mov     [rdx + 0x1cc], eax
+    mov     [rdx + 0x1ac], eax
     mov     eax, [gg_has_norm]
-    mov     [rdx + 0x1d0], eax
+    mov     [rdx + 0x1b0], eax
 %macro BIAS_POINTERS 1
     cmp     dword [gg_has_bias], 0
     je      %%done
@@ -2197,14 +2185,14 @@ gpu_model_init:
 %endmacro
     BIAS_POINTERS 0x1d8
     ; Fused 8-lane sub-warp Q8_1 quantization inside k_fused_qk_rope_gqa (eliminates 36 QMDs)
-    mov     qword [rdx + 0x1f0], 0
-    mov     qword [rdx + 0x1f8], 0
+    mov     qword [rdx + 0x1d0], 0
+    mov     qword [rdx + 0x1d8], 0
     cmp     dword [rel li_qc_o], 0
     je      .dec_gqa_fp32
     mov     rax, [rbp + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x1f0], rax
+    mov     [rdx + 0x1d0], rax
     mov     rax, [rbp + GMOD_VA_PX_SC]
-    mov     [rdx + 0x1f8], rax
+    mov     [rdx + 0x1d8], rax
 .dec_gqa_fp32:
     inc     qword [rsp + 168]
 
@@ -2242,24 +2230,24 @@ gpu_model_init:
     mov     r9d, 0x1200
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_GATE]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rel li_w_gate]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_X]
-    mov     [rdx + 0x170], rax
-    mov     [rdx + 0x178], r14d
+    mov     [rdx + 0x150], rax
+    mov     [rdx + 0x158], r14d
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     eax, [rel li_str_gate]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     mov     rax, [rel li_w_up]
-    mov     [rdx + 0x188], rax
+    mov     [rdx + 0x168], rax
     mov     rax, [rel li_post_norm]
-    mov     [rdx + 0x190], rax
+    mov     [rdx + 0x170], rax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x198], eax
+    mov     [rdx + 0x178], eax
     mov     eax, [rbp + GMOD_INV_DIM]
-    mov     [rdx + 0x19c], eax
+    mov     [rdx + 0x17c], eax
     inc     qword [rsp + 168]
     jmp     .dec_ffn_done
 
@@ -2291,21 +2279,21 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_GATE]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rel li_w_gate]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x170], rax
-    mov     [rdx + 0x178], r14d
+    mov     [rdx + 0x150], rax
+    mov     [rdx + 0x158], r14d
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     eax, [rel li_str_gate]
-    mov     [rdx + 0x180], eax
-    mov     dword [rdx + 0x184], 0
+    mov     [rdx + 0x160], eax
+    mov     dword [rdx + 0x164], 0
     mov     rax, [rel li_w_up]
-    mov     [rdx + 0x188], rax
+    mov     [rdx + 0x168], rax
     mov     rax, [rbp + GMOD_VA_PX_SC]
-    mov     [rdx + 0x190], rax
+    mov     [rdx + 0x170], rax
     inc     qword [rsp + 168]
     jmp     .dec_ffn_done
 
@@ -2323,18 +2311,18 @@ gpu_model_init:
     mov     r9d, 0x1200
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_GATE]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rel li_w_gate]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_XB]
-    mov     [rdx + 0x170], rax
-    mov     [rdx + 0x178], r14d
+    mov     [rdx + 0x150], rax
+    mov     [rdx + 0x158], r14d
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     eax, [rel li_str_gate]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     mov     rax, [rel li_w_up]
-    mov     [rdx + 0x188], rax
+    mov     [rdx + 0x168], rax
     inc     qword [rsp + 168]
     jmp     .dec_ffn_done
 
@@ -2378,11 +2366,11 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_GATE]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_UP]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     eax, [rbx + CTX_HIDDEN_DIM]
-    mov     [rdx + 0x170], eax
+    mov     [rdx + 0x150], eax
     inc     qword [rsp + 168]
 
 .dec_ffn_done:
@@ -2446,11 +2434,11 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_LOGITS]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax,[argmax_scratch]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     eax, [rbx + CTX_VOCAB_SIZE]
-    mov     [rdx + 0x170], eax
+    mov     [rdx + 0x150], eax
     inc     qword [rsp + 168]
 
     ; --- GPU Argmax Stage 2: k_argmax_p2 (1 warp, zero BAR.SYNC -> state[+8]) ---
@@ -2491,19 +2479,19 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VRAM_EMB]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_PX]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_PROMPT_IDS_VA]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x178], eax
+    mov     [rdx + 0x158], eax
     mov     eax, [rel emb_stride]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     rax, [rbp + GMOD_STATE_VA]
-    mov     [rdx + 0x180], rax
+    mov     [rdx + 0x160], rax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x188], rax
+    mov     [rdx + 0x168], rax
     mov     rdi, [rsp + 168]
     sub     rdi, [rel bp_slot_base]
     mov     esi, BP_PATCH_GY_B
@@ -2674,34 +2662,34 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PQKV]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rel li_q_norm]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rel li_k_norm]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     rax, [rsp + 240]            ; k_cache_l
-    mov     [rdx + 0x178], rax
+    mov     [rdx + 0x158], rax
     mov     rax, [rsp + 248]            ; v_cache_l
-    mov     [rdx + 0x180], rax
+    mov     [rdx + 0x160], rax
     mov     rax, [rbp + GMOD_VRAM_ROPE_COS]
-    mov     [rdx + 0x188], rax
+    mov     [rdx + 0x168], rax
     mov     rax, [rbp + GMOD_VRAM_ROPE_SIN]
-    mov     [rdx + 0x190], rax
+    mov     [rdx + 0x170], rax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x198], rax
-    mov     [rdx + 0x1a0], r14d         ; qkv_dim
+    mov     [rdx + 0x178], rax
+    mov     [rdx + 0x180], r14d         ; qkv_dim
     mov     eax, [rbx + CTX_N_HEADS]
-    mov     [rdx + 0x1a4], eax
+    mov     [rdx + 0x184], eax
     mov     eax, [rbx + CTX_N_KV_HEADS]
-    mov     [rdx + 0x1a8], eax
+    mov     [rdx + 0x188], eax
     mov     eax, [rbp + GMOD_KV_HEAD_STRIDE]
-    mov     [rdx + 0x1ac], eax
+    mov     [rdx + 0x18c], eax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x1b0], eax
+    mov     [rdx + 0x190], eax
     mov     eax, [rbp + GMOD_INV_HDIM]
-    mov     [rdx + 0x1b4], eax
+    mov     [rdx + 0x194], eax
     mov     eax, [gg_has_norm]
-    mov     [rdx + 0x1b8], eax
+    mov     [rdx + 0x198], eax
     BIAS_POINTERS 0x1c0
     mov     rdi, [rsp + 168]
     sub     rdi, [rel bp_slot_base]
@@ -2724,29 +2712,29 @@ gpu_model_init:
     mov     r9d, 0x4000
     call    alloc_qmd_slot
     mov     rax, [rel packed_f16_va]
-    mov     [rdx + 0x160], rax
-    mov     qword [rdx + 0x168], 0
+    mov     [rdx + 0x140], rax
+    mov     qword [rdx + 0x148], 0
     mov     esi, BP_PATCH_GQA_F16
 .bp_gqa_common:
     mov     rax, [rbp + GMOD_VA_PQKV]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     rax, [rsp + 240]            ; k_cache_l
-    mov     [rdx + 0x178], rax
+    mov     [rdx + 0x158], rax
     mov     rax, [rsp + 248]            ; v_cache_l
-    mov     [rdx + 0x180], rax
+    mov     [rdx + 0x160], rax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x188], rax
-    mov     [rdx + 0x190], r14d         ; qkv_dim
+    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x170], r14d         ; qkv_dim
     mov     eax, [rbx + CTX_Q_DIM]
-    mov     [rdx + 0x194], eax          ; q_dim
+    mov     [rdx + 0x174], eax          ; q_dim
     mov     eax, [rbp + GMOD_KV_HEAD_STRIDE]
-    mov     [rdx + 0x198], eax
+    mov     [rdx + 0x178], eax
     mov     eax, [rbp + GMOD_GQA_RECIP]
-    mov     [rdx + 0x19c], eax
+    mov     [rdx + 0x17c], eax
     mov     eax, [rbp + GMOD_ATT_SCALE]
-    mov     [rdx + 0x1a0], eax
+    mov     [rdx + 0x180], eax
     mov     eax, [gqa_pair]
-    mov     [rdx + 0x1a4], eax
+    mov     [rdx + 0x184], eax
     mov     rdi, [rsp + 168]
     sub     rdi, [rel bp_slot_base]
     xor     edx, edx
@@ -2802,15 +2790,15 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_PX_SC]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_PGU]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x178], rax
+    mov     [rdx + 0x158], rax
     mov     eax, [rbx + CTX_HIDDEN_DIM]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     mov     rdi, [rsp + 168]
     sub     rdi, [rel bp_slot_base]
     mov     esi, BP_PATCH_GX_BPAD
@@ -2922,15 +2910,15 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PGU]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rel packed_f16_va]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rsp + 256]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     eax, [rbx + CTX_HIDDEN_DIM]
-    mov     [rdx + 0x178], eax
+    mov     [rdx + 0x158], eax
     mov     eax, [rsp + 264]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x15c], eax
     mov     rdi, [rsp + 168]
     sub     rdi, [rel bp_slot_base]
     mov     esi, BP_PATCH_GY_B
@@ -2948,15 +2936,15 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_PX_SC]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_PGU]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x178], rax
+    mov     [rdx + 0x158], rax
     mov     eax, [rbx + CTX_HIDDEN_DIM]
-    mov     [rdx + 0x180], eax
+    mov     [rdx + 0x160], eax
     mov     rdi, [rsp + 168]
     sub     rdi, [rel bp_slot_base]
     mov     esi, BP_PATCH_GX_BPAD
@@ -3002,13 +2990,13 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_X]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax, [rbp + GMOD_VA_PX]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x150], rax
     mov     eax, [rbx + CTX_DIM]
-    mov     [rdx + 0x178], eax
+    mov     [rdx + 0x158], eax
     inc     qword [rsp + 168]
 
     cmp     dword [rel out_qc], 0
@@ -3042,11 +3030,11 @@ gpu_model_init:
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_LOGITS]
-    mov     [rdx + 0x160], rax
+    mov     [rdx + 0x140], rax
     mov     rax,[argmax_scratch]
-    mov     [rdx + 0x168], rax
+    mov     [rdx + 0x148], rax
     mov     eax, [rbx + CTX_VOCAB_SIZE]
-    mov     [rdx + 0x170], eax
+    mov     [rdx + 0x150], eax
     inc     qword [rsp + 168]
 
     mov     rdi, [rsp + 168]
@@ -3056,6 +3044,12 @@ gpu_model_init:
     mov     eax, [rsp + 168]
     sub     eax,[bp_slot_base]
     mov     [rbp + GMOD_NUM_QMDS_BPL], eax
+
+    ; 10c. Pascal QMDv02_01: program region base for 32-bit PROGRAM_OFFSET
+    mov     rdi, [rbp + GMOD_VRAM_CODE]
+    call    gpu_set_program_region
+    test    rax, rax
+    js      .err_prog_reg
 
     ; 11. Bake packed DEPENDENT_QMD0 hardware chains + single-root-PCAS pushbuffers!
     mov     rdi, [rbp + GMOD_CHAIN_PREF_VA]
@@ -3753,4 +3747,7 @@ gpu_read_logits:
     pop     r13
     pop     r12
     pop     rbx
+    ret
+
+.err_prog_reg:
     ret
