@@ -1,0 +1,41 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_copy_last_x(
+    .param .u64 p_dst_x,
+    .param .u64 p_src_px,
+    .param .u64 p_state,
+    .param .u32 p_dim
+)
+{
+    .reg .pred  %p<2>;
+    .reg .u32   %r<8>;
+    .reg .u64   %rd<8>;
+
+    ld.param.u64    %rd1, [p_dst_x];
+    ld.param.u64    %rd2, [p_src_px];
+    ld.param.u64    %rd3, [p_state];
+    ld.param.u32    %r1,  [p_dim];
+
+    mov.u32         %r2, %tid.x;
+    mov.u32         %r3, %ctaid.x;
+    mad.lo.u32      %r4, %r3, 256, %r2;     // idx
+    setp.ge.u32     %p1, %r4, %r1;
+    @%p1 bra        DONE;
+
+    ld.global.u32   %r5, [%rd3 + 16];       // batch_B
+    add.u32         %r5, %r5, -1;           // last_b = B - 1
+    mad.lo.u32      %r6, %r5, %r1, %r4;     // last_b * dim + idx
+
+    mul.wide.u32    %rd4, %r6, 4;
+    add.u64         %rd4, %rd2, %rd4;
+    ld.global.u32   %r7, [%rd4];
+
+    mul.wide.u32    %rd5, %r4, 4;
+    add.u64         %rd5, %rd1, %rd5;
+    st.global.u32   [%rd5], %r7;
+
+DONE:
+    ret;
+}
