@@ -1,0 +1,102 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_quant_q8_1_vec(
+    .param .u64 xq_va,
+    .param .u64 xds_va,
+    .param .u64 x_va,
+    .param .u32 K
+)
+{
+    .reg .pred  %p<3>;
+    .reg .u32   %tidx, %bx, %lane, %K, %idx, %blk, %qoff, %t1, %t2, %qi;
+    .reg .f32   %v, %amax, %sum, %t, %dx, %sx8, %invd;
+    .reg .f16   %h1, %h2;
+    .reg .u64   %xqbase, %xdsbase, %xbase, %boff, %px, %pxq, %pxds;
+
+    ld.param.u64 %xqbase,  [xq_va];
+    ld.param.u64 %xdsbase, [xds_va];
+    ld.param.u64 %xbase,   [x_va];
+    ld.param.u32 %K,       [K];
+
+    mov.u32 %tidx, %tid.x;
+    mov.u32 %bx,   %ctaid.x;
+    mov.u32 %lane, %laneid;
+
+    mad.lo.u32  %idx, %bx, 256, %tidx;
+    setp.ge.u32 %p1, %idx, %K;
+    @%p1 bra DONE;
+
+    setp.eq.u32  %p2, %lane, 0;
+    mul.wide.u32 %boff, %idx, 4;
+    add.u64      %px, %xbase, %boff;
+    ld.global.f32 %v, [%px];
+
+    // Q8_PAIR_OFFSET(idx)
+    and.b32 %t1, %idx, 0xffffffc3;
+    shr.u32 %t2, %idx, 3;
+    and.b32 %t2, %t2, 4;
+    add.u32 %qoff, %t1, %t2;
+    and.b32 %t2, %idx, 0x1c;
+    mad.lo.u32 %qoff, %t2, 2, %qoff;
+
+    cvt.u64.u32  %boff, %qoff;
+    add.u64      %pxq, %xqbase, %boff;
+
+    shr.u32      %blk, %idx, 5;
+    mul.wide.u32 %boff, %blk, 8;
+    add.u64      %pxds, %xdsbase, %boff;
+
+    // Warp reduce amax and sum across 32 lanes
+    abs.f32 %amax, %v;
+    mov.f32 %sum,  %v;
+
+    shfl.sync.bfly.b32 %t, %amax, 16, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %t;
+    shfl.sync.bfly.b32 %t, %sum,  16, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %t;
+
+    shfl.sync.bfly.b32 %t, %amax, 8, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %t;
+    shfl.sync.bfly.b32 %t, %sum,  8, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %t;
+
+    shfl.sync.bfly.b32 %t, %amax, 4, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %t;
+    shfl.sync.bfly.b32 %t, %sum,  4, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %t;
+
+    shfl.sync.bfly.b32 %t, %amax, 2, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %t;
+    shfl.sync.bfly.b32 %t, %sum,  2, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %t;
+
+    shfl.sync.bfly.b32 %t, %amax, 1, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %t;
+    shfl.sync.bfly.b32 %t, %sum,  1, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %t;
+
+    // d_x = f16(amax / 127) -> f32, s_x8 = f16(sum) -> f32 * 0.125f
+    mul.f32        %dx, %amax, 0f3C010204;   // 1/127
+    cvt.rn.f16.f32 %h1, %dx;
+    cvt.rn.f16.f32 %h2, %sum;
+    cvt.f32.f16    %dx, %h1;
+    cvt.f32.f16    %sx8, %h2;
+    mul.f32        %sx8, %sx8, 0f3E000000;   // 0.125f
+
+    rcp.approx.f32 %invd, %amax;
+    setp.gt.f32    %p1, %amax, 0f00000000;
+    @%p2 st.global.v2.f32 [%pxds], {%dx, %sx8};
+
+    mul.f32  %invd, %invd, 0f42FE0000;       // 127.0f
+    selp.f32 %invd, %invd, 0f00000000, %p1;
+
+    mul.f32        %v, %v, %invd;
+    cvt.rni.s32.f32 %qi, %v;
+    min.s32        %qi, %qi, 127;
+    max.s32        %qi, %qi, -127;
+    st.global.u8   [%pxq], %qi;
+DONE:
+    ret;
+}
