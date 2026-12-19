@@ -95,3 +95,8 @@ test-sass: | $(BUILD)
 
 clean:
 	rm -rf $(BUILD)
+
+test-copy-last-x: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_copy_last_x.o test_copy_last_x.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_copy_last_x $(BUILD)/nvrm.o $(BUILD)/test_copy_last_x.o
+	$(BUILD)/test_copy_last_x

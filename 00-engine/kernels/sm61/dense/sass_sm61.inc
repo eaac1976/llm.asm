@@ -222,3 +222,32 @@
 %endmacro
 
 %endif
+
+; --- Added for k_copy_last_x (SM61 / GP107) ---
+%macro P_ISCADD_R 5-6 PT
+    P_EMIT (0x5c18000000000000 | (((%4) & 0x1f) << 39) | (((%6) & 0xf) << 16) | (((%3) & 0xff) << 20) | (((%2) & 0xff) << 8) | ((%1) & 0xff)), (%5)
+%endmacro
+
+%macro P_ISETP_GE_U32_C 4-5 PT
+    P_CHECK_C0 (%3)
+    P_EMIT (0x4b6c038000000007 | (((%3 >> 2) & 0x3fff) << 20) | (((%5) & 0xf) << 16) | (((%2) & 0xff) << 8) | (((%1) & 0x7) << 3)), (%4)
+%endmacro
+
+%macro P_IADD32I 4-5 PT
+    P_EMIT (0x1c00000000000000 | ((((%3) & 0xffffffff) << 20)) | (((%5) & 0xf) << 16) | (((%2) & 0xff) << 8) | ((%1) & 0xff)), (%4)
+%endmacro
+
+%macro P_XMAD_MRG_C_H1 4-5 PT
+    P_CHECK_C0 (%3)
+    P_EMIT (0x4f107f8000000000 | (((%3 >> 2) & 0x3fff) << 20) | (((%5) & 0xf) << 16) | (((%2) & 0xff) << 8) | ((%1) & 0xff)), (%4)
+%endmacro
+
+%macro P_XMAD_PSL_CBCC 5-6 PT
+    P_EMIT (0x5b30001800000000 | (((%4) & 0xff) << 39) | (((%3) & 0xff) << 20) | (((%6) & 0xf) << 16) | (((%2) & 0xff) << 8) | ((%1) & 0xff)), (%5)
+%endmacro
+
+; P_XMAD_CR Rd, Ra, c0_off, Rc, ctl [, guard]   XMAD Rd, Ra, c[0x0][off], Rc
+%macro P_XMAD_CR 5-6 PT
+    P_CHECK_C0 %3
+    P_EMIT (0x4e00000000000000 | (((%4) & 0xff) << 39) | (((%3 >> 2) & 0x3fff) << 20) | (((%6) & 0xf) << 16) | (((%2) & 0xff) << 8) | ((%1) & 0xff)), (%5)
+%endmacro
