@@ -92,6 +92,12 @@ NVDISASM ?= nvdisasm
 test-sass: | $(BUILD)
 	nasm -Werror -f bin -I. -o $(BUILD)/hello_sm61.bin test_sass_sm61.asm
 	python3 -I check_sass_sm61.py $(BUILD)/hello_sm61.bin hello_sm61.ptx --ptxas $(PTXAS) --nvdisasm $(NVDISASM)
+	@for k in copy_last_x rmsnorm_batch_outf16 swiglu_batch_f32 swiglu_batch_outf16; do \
+		printf 'bits 64\n%%include "sass_sm61.inc"\n%%include "%s_sm61.inc"\n' "$$k" > $(BUILD)/sass_$$k.asm; \
+		nasm -Werror -f bin -I. -o $(BUILD)/$${k}_sm61.bin $(BUILD)/sass_$$k.asm; \
+		$(PTXAS) -arch=sm_61 $${k}_sm61.ptx -o $(BUILD)/$${k}_sm61.cubin; \
+		python3 -c 'import re, subprocess, sys; k, b, c = sys.argv[1:4]; out = subprocess.check_output(["cuobjdump", "-sass", c], text=True); want = b"".join(int(m.group(1), 16).to_bytes(8, "little") for m in re.finditer(r"/\*\s*(0x[0-9a-fA-F]{16})\s*\*/", out)); got = open(b, "rb").read(); assert want == got, f"{k}: want {len(want)}B != got {len(got)}B"; print(f"[PASS] {k}: {len(got)} bytes equal ptxas")' "$$k" "$(BUILD)/$${k}_sm61.bin" "$(BUILD)/$${k}_sm61.cubin" || exit 1; \
+	done
 
 clean:
 	rm -rf $(BUILD)
