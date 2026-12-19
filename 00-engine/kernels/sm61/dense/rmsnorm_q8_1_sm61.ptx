@@ -168,9 +168,9 @@ SKIP_T0:
     selp.f32 %invd, %invd, 0f00000000, %p1;
 
     mul.f32         %v, %v, %invd;
+    min.f32         %v, %v, 0f42FE0000;
+    max.f32         %v, %v, 0fC2FE0000;
     cvt.rni.s32.f32 %qi, %v;
-    min.s32         %qi, %qi, 127;
-    max.s32         %qi, %qi, -127;
     st.global.u8    [%pxq], %qi;
 DONE:
     ret;
