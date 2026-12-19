@@ -121,3 +121,8 @@ test-swiglu-f16: $(BUILD)/nvrm.o | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_swiglu_batch_outf16.o test_swiglu_batch_outf16.asm
 	$(LD) $(LDFLAGS) -o $(BUILD)/test_swiglu_batch_outf16 $(BUILD)/nvrm.o $(BUILD)/test_swiglu_batch_outf16.o
 	$(BUILD)/test_swiglu_batch_outf16
+
+test-argmax: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_argmax_sm61.o test_argmax_sm61.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_argmax_sm61 $(BUILD)/nvrm.o $(BUILD)/test_argmax_sm61.o
+	$(BUILD)/test_argmax_sm61
