@@ -1093,8 +1093,8 @@ bake_bp_rmsnorm_f16:
     lea     rsi, [rel k_rmsnorm_batch_outf16]
     mov     rdx, 1
     mov     rcx, 256
-    mov     r8d, 64
-    mov     r9d, 0x400
+    mov     r8d, 24
+    mov     r9d, 0x20
     call    alloc_qmd_slot
     mov     rax, [rel packed_f16_va]
     mov     [rdx + 0x140], rax
@@ -2986,8 +2986,8 @@ gpu_model_init:
     add     rdx, 255
     shr     rdx, 8
     mov     rcx, 256
-    mov     r8d, 24
-    mov     r9d, 0x400
+    mov     r8d, 8
+    mov     r9d, 0
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_X]
     mov     [rdx + 0x140], rax
