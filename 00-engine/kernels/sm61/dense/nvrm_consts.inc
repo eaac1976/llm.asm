@@ -306,6 +306,25 @@
 ; 16-byte release writes {payload32, 0, timestamp64}: the low qword reads back as payload.
 %define NVC06F_SEMD_RELEASE_WFI         0x00000002
 
+; Pascal compute (clc1c0.h, PASCAL_COMPUTE_B). Pre-Volta setup per Mesa NVK:
+; 32-bit memory windows at the top of the low 4 GiB, a program region base for
+; the QMD's 32-bit PROGRAM_OFFSET, and THROTTLED local memory like NON_THROTTLED.
+%define NVC1C0_SET_SHADER_SHARED_MEMORY_WINDOW  0x0214
+%define NVC1C0_SET_SHADER_LOCAL_MEMORY_THROTTLED_A 0x02f0
+%define NVC1C0_SET_SHADER_LOCAL_MEMORY_WINDOW   0x077c
+%define NVC1C0_SET_PROGRAM_REGION_A             0x1608
+%define GPU_PASCAL_SHARED_WINDOW        0xfe000000
+%define GPU_PASCAL_LOCAL_WINDOW         0xff000000
+%define GPU_LMEM_PER_TPC                0x40000     ; multiple of 0x8000
+
+; --- Pascal QMD v02_01 (NVC0C0_QMDV02_01, clc0c0qmd.h, 256 bytes) ---
+%define QMDP_DW4_FLAGS          0x0000007f  ; QMD_GROUP_ID=0x3f | SM_GLOBAL_CACHING_ENABLE (bit 134)
+%define QMDP_DW4_DEP_LINK       0x0000e000  ; DEPENDENT_QMD_SCHEDULE_ENABLE | TYPE_GRID | FIELD_COPY (141..143)
+%define QMDP_PROG_OFF_DW        8           ; PROGRAM_OFFSET (287:256), relative to SET_PROGRAM_REGION
+%define QMDP_VERSION_V02_01     0x00000021  ; DW18[7:0]: QMD_MAJOR_VERSION=2, QMD_VERSION=1
+%define QMDP_CBUF_SIZE_SH4      0x30        ; CONSTANT_BUFFER_SIZE_SHIFTED4: 0x300 bytes
+%define QMDP_PARAM_BASE         0x140       ; Pascal kernel parameters in c[0x0]
+
 %define NVC3C0_SET_OBJECT                       0x0000
 %define NVC3C0_WAIT_FOR_IDLE                    0x0110
 %define NVC3C0_INVALIDATE_SKED_CACHES           0x0298

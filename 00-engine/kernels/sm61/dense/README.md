@@ -1,3 +1,28 @@
+# Pascal `SM61` (`GP10x` / Quadro P2000) bring-up
+
+This directory starts as a copy of the [Volta SM70 engine](../../sm70/dense/README.md).
+Only the driver layer and the smoke test have been ported to Pascal so far.
+
+**Status on a Quadro P2000 (GP107, driver 580.196.07):** `make test-hello` passes.
+It initializes the GPU, launches two hand-assembled SM61 kernels chained by a
+`DEPENDENT_QMD`, and reads the results back through the copy engine.
+
+| Piece | Pascal state |
+| --- | --- |
+| `nvrm.asm` init | `PASCAL_CHANNEL_GPFIFO_A (0xC06F)`, `PASCAL_COMPUTE_B (0xC1C0)`, `PASCAL_DMA_COPY_B (0xC1B5)`, SYNC context share, host `SEMAPHOREA..D` releases, per-channel USERD offsets, 32-bit memory windows, throttled and non-throttled local memory |
+| `gpu_fill_qmd_base` | `QMDv02_01`: 32-bit `PROGRAM_OFFSET` from `gpu_set_program_region`, parameters at `c[0x0][0x140]` |
+| `sass_sm61.inc`, `hello_sm61.inc` | The instruction forms of the two test kernels, transcribed from CUDA 12.4 `ptxas -arch=sm_61` |
+| `gpu_model.asm`, `kernels_*_sm70.asm`, `q4k/` | Still Volta: SM70 SASS and the `QMDv02_02` fields; not run on Pascal |
+
+```sh
+make test-sass    # NASM kernels == ptxas bytes, and nvdisasm -b SM61 decodes them (needs CUDA 12.x)
+make test-hello   # needs the GPU
+```
+
+The rest of this README describes the Volta engine this directory was copied from.
+
+---
+
 # Volta `SM70` (`GV100` / Tesla V100) Pure-NASM Single-GPU Engine
 
 Pure Linux x86-64 NASM + hand-assembled NVIDIA Volta `SM70` SASS LLM inference engine for **Tesla V100 (SXM2 / PCIe) and Titan V** — built with **only `nasm` and `ld`** (zero C/C++, zero `libc`, zero `libcuda.so`, zero `cuBLAS`, zero `nvcc`/`ptxas` at runtime).

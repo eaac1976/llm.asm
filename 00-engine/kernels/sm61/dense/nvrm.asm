@@ -97,6 +97,8 @@ global g_gpu_poisoned
 g_gpu:          resb GPU_CTX_SIZE
 g_active_gpu:   resq 1
 g_gpu_poisoned: resd 1              ; sticky 1 once gpu_wait_u64 hits a timeout
+alignb 8
+g_prog_region:  resq 1              ; SET_PROGRAM_REGION base (Pascal PROGRAM_OFFSET origin)
 
 ; Static ioctl scratch buffers (zero stack bloat!)
 alignb 64
@@ -114,6 +116,7 @@ global gpu_submit_compute
 global gpu_submit_copy
 global gpu_wait_u64
 global gpu_fill_qmd_base
+global gpu_set_program_region
 global gpu_dma_copy
 global sys_write_str
 global sys_print_u64
@@ -827,11 +830,52 @@ gpu_dma_copy:
     ret
 
 ; ============================================================================
+; gpu_set_program_region(rdi = code_base_va) -> rax (0 ok, GPU_ERR_TIMEOUT)
+; Pascal QMDs hold a 32-bit PROGRAM_OFFSET from this base (SET_PROGRAM_REGION).
+; Submits on the compute channel and waits. Every kernel must lie within
+; 4 GiB above the base.
+; ============================================================================
+gpu_set_program_region:
+    cmp     dword [rel g_gpu_poisoned], 0
+    jne     .pr_poisoned
+    push    rbx
+    mov     rbx, [rel g_active_gpu]
+    mov     [rel g_prog_region], rdi
+    mov     rdx, rdi
+    mov     r8, [rbx + GPU_INIT_PB_VA]
+    lea     r9, [r8 + 0x8000]
+    inc     qword [rbx + GPU_SEM_SEQ]
+    mov     r10, [rbx + GPU_SEM_SEQ]
+    xor     ecx, ecx
+    mov     dword [r8 + rcx*4], NVM_HDR(1, NVC1C0_SET_PROGRAM_REGION_A, 2)
+    inc     ecx
+    mov     rax, rdx
+    shr     rax, 32
+    mov     [r8 + rcx*4], eax           ; A: ADDRESS_UPPER
+    inc     ecx
+    mov     [r8 + rcx*4], edx           ; B: ADDRESS_LOWER
+    inc     ecx
+    PB_SEM_RELEASE
+    mov     rdi, r8
+    mov     rsi, rcx
+    call    gpu_submit_compute
+    mov     rdi, r9
+    mov     rsi, r10
+    call    gpu_wait_u64
+    pop     rbx
+    ret
+.pr_poisoned:
+    mov     rax, GPU_ERR_TIMEOUT
+    ret
+
+; ============================================================================
 ; gpu_fill_qmd_base(rdi = qmd_ptr, rsi = prog_va, rdx = prog_sz,
 ;                   rcx = cbuf0_va, r8d = regs_count, r9d = shmem_bytes)
-; Initializes a 256-byte Volta NVC3C0_QMDV02_02 struct + cbuf0 driver window headers.
-; Caller then sets grid (dw12/13/14), block (dw18/19), args at cbuf0+0x160,
-; and optional release0 or dependent_qmd0.
+; Initializes a 256-byte Pascal NVC0C0_QMDV02_01 (clc0c0qmd.h), field choices
+; as Mesa NAK's Qmd2_1. prog_va must lie at or above gpu_set_program_region's
+; base. Caller then sets grid (dw12/13/14), block (dw18[31:16], dw19), args at
+; cbuf0 + QMDP_PARAM_BASE, and optional release0 (dw23..25) or dependent QMD
+; (dw15 + QMDP_DW4_DEP_LINK).
 ; ============================================================================
 gpu_fill_qmd_base:
     push    rbx
@@ -843,49 +887,39 @@ gpu_fill_qmd_base:
     mov     rcx, 256
     call    zero_mem
 
-    ; dw4, dw5, dw11: standard Volta sm_70 QMDv02_02 flags
-    mov     dword [rbx + 4*4],  QMD_DW4_FLAGS
+    ; dw4: QMD_GROUP_ID=0x3f | SM_GLOBAL_CACHING_ENABLE
+    ; dw5: INVALIDATE_SHADER_DATA_CACHE
+    ; dw11: RELEASE_MEMBAR FE_SYSMEMBAR | CWD_MEMBAR L1_MEMBAR | API_VISIBLE_CALL_LIMIT NO_CHECK | SAMPLER_INDEX
+    mov     dword [rbx + 4*4],  QMDP_DW4_FLAGS
     mov     dword [rbx + 5*4],  QMD_DW5_INVALIDATE
     mov     dword [rbx + 11*4], QMD_DW11_FLAGS
+
+    ; dw8: PROGRAM_OFFSET = prog_va - program region base
+    mov     rax, rsi
+    sub     rax, [rel g_prog_region]
+    mov     [rbx + QMDP_PROG_OFF_DW*4], eax
 
     ; Default grid = (1, 1, 1)
     mov     dword [rbx + 12*4], 1
     mov     dword [rbx + 13*4], 1
     mov     dword [rbx + 14*4], 1
 
-    ; Uniform 32KB SMEM / 96KB L1 carveout (smem_cfg = 9) on Volta (max = 0x19 = 96KB)
-    cmp     r9d, 0x400
-    jae     .smem_min_ok
-    mov     r9d, 0x400
-.smem_min_ok:
-    mov     eax, 9                      ; 32KB SMEM / 96KB L1
-    ; dw17: shmem[17:0] | (smem_cfg << 18) | (0x19 << 25)
-    mov     ecx, r9d
-    and     ecx, 0x3ffff
-    mov     r10d, eax
-    shl     r10d, 18
-    or      ecx, r10d
-    or      ecx, (QMD_MAX_SMEM_CFG_VOLTA << 25)
+    ; dw17: SHARED_MEMORY_SIZE[17:0], rounded up to 256 bytes; bits 31:18 reserved
+    lea     ecx, [r9d + 0xff]
+    and     ecx, 0x3ff00
     mov     [rbx + 17*4], ecx
 
-    ; dw18: QMDv02_02 (0x22) | (block_x=1 << 16)
-    mov     dword [rbx + 18*4], (1 << 16) | QMD_VERSION_V02_02
-    ; dw19: (block_y=1) | (block_z=1 << 16)
+    ; dw18: QMD_VERSION 2.1 | block_x=1 << 16; dw19: block_y=1 | block_z=1 << 16
+    mov     dword [rbx + 18*4], (1 << 16) | QMDP_VERSION_V02_01
     mov     dword [rbx + 19*4], 0x00010001
 
-    ; dw20: CBUF0_VALID(1) | (regs << 8) | (smem_cfg << 17)
-    mov     ecx, r8d
-    and     ecx, 0x1ff
-    shl     ecx, 8
-    or      ecx, 1
-    shl     eax, 17
-    or      ecx, eax
-    mov     [rbx + 20*4], ecx
+    ; dw20: CONSTANT_BUFFER_VALID(0); bits 31:8 reserved
+    mov     dword [rbx + 20*4], 1
 
-    ; dw29: SHADER_LOCAL_MEM_LOW_SIZE=0 | BARRIER_COUNT=1 (bit 27 -> 0x08000000)
+    ; dw29: SHADER_LOCAL_MEMORY_LOW_SIZE=0 | BARRIER_COUNT=1 (bits 31:27)
     mov     dword [rbx + 29*4], (1 << 27)
 
-    ; dw30: SHADER_LOCAL_MEM_HIGH_SIZE=0 | REGISTER_COUNT[31:24] (legacy 8-bit regs)
+    ; dw30: SHADER_LOCAL_MEMORY_HIGH_SIZE=0 | REGISTER_COUNT[31:24]
     mov     ecx, r8d
     cmp     ecx, 255
     jbe     .reg8_ok
@@ -894,30 +928,15 @@ gpu_fill_qmd_base:
     shl     ecx, 24
     mov     [rbx + 30*4], ecx
 
-    ; dw31: SHADER_LOCAL_MEM_CRS_SIZE=0 | SASS_VERSION[31:24] = 0x70 (Volta SM70!)
-    mov     dword [rbx + 31*4], (QMD_SASS_SM70 << 24)
+    ; dw31: SHADER_LOCAL_MEMORY_CRS_SIZE=0, SASS_VERSION=0 (NAK leaves both for v02_01)
 
-    ; dw32, dw33: CONSTANT_BUFFER_0 (addr = cbuf0_va, inv=0, size_sh4 = 0x30 -> 768B)
+    ; dw32, dw33: CONSTANT_BUFFER_0 (addr = cbuf0_va, size_sh4 = 0x30 -> 768B)
     mov     [rbx + 32*4], r12d
     mov     rax, r12
     shr     rax, 32
     and     eax, 0x1ffff
-    or      eax, (0x30 << 19)
+    or      eax, (QMDP_CBUF_SIZE_SH4 << 19)
     mov     [rbx + 33*4], eax
-
-    ; dw48, dw49: 64-bit PROGRAM_ADDRESS = prog_va (Volta QMDv02_02!)
-    mov     [rbx + 48*4], esi
-    mov     rax, rsi
-    shr     rax, 32
-    and     eax, 0x1ffff
-    mov     [rbx + 49*4], eax
-
-    ; Populate cbuf0 driver window headers at +0x18..+0x2c
-    mov     rax, GPU_SHARED_MEM_WINDOW
-    mov     [r12 + 0x18], rax
-    mov     rax, GPU_LOCAL_MEM_WINDOW
-    mov     [r12 + 0x20], rax
-    mov     qword [r12 + 0x28], 0xfffdc0
 
     pop     r12
     pop     rbx
@@ -1556,14 +1575,36 @@ gpu_init:
     mov     [r8 + rcx*4], eax
     inc     ecx
 
-    ; SET_SHADER_LOCAL_MEMORY_NON_THROTTLED_A/B/C (0x02e4: size_hi, size_lo, max SM mask)
+    ; SET_SHADER_LOCAL_MEMORY_NON_THROTTLED_A/B/C (0x02e4: per-TPC size_hi, size_lo, max SM count)
     mov     dword [r8 + rcx*4], NVM_HDR(1, NVC3C0_SET_SHADER_LOCAL_MEM_NT_A, 3)
     inc     ecx
     mov     dword [r8 + rcx*4], 0
     inc     ecx
-    mov     dword [r8 + rcx*4], 0x40000
+    mov     dword [r8 + rcx*4], GPU_LMEM_PER_TPC
     inc     ecx
     mov     dword [r8 + rcx*4], 0xff
+    inc     ecx
+
+    ; SET_SHADER_LOCAL_MEMORY_THROTTLED_A/B/C (0x02f0): pre-Volta needs it too,
+    ; or SKED rejects the launch (SKEDCHECK25_THROTTLED_IS_RESTRICTED)
+    mov     dword [r8 + rcx*4], NVM_HDR(1, NVC1C0_SET_SHADER_LOCAL_MEMORY_THROTTLED_A, 3)
+    inc     ecx
+    mov     dword [r8 + rcx*4], 0
+    inc     ecx
+    mov     dword [r8 + rcx*4], GPU_LMEM_PER_TPC
+    inc     ecx
+    mov     dword [r8 + rcx*4], 0xff
+    inc     ecx
+
+    ; Pascal 32-bit memory windows (local 0xff000000, shared 0xfe000000); unset,
+    ; both are 0 and SKED reports SKEDCHECK17_MEMORY_WINDOW_OVERLAP
+    mov     dword [r8 + rcx*4], NVM_HDR(1, NVC1C0_SET_SHADER_LOCAL_MEMORY_WINDOW, 1)
+    inc     ecx
+    mov     dword [r8 + rcx*4], GPU_PASCAL_LOCAL_WINDOW
+    inc     ecx
+    mov     dword [r8 + rcx*4], NVM_HDR(1, NVC1C0_SET_SHADER_SHARED_MEMORY_WINDOW, 1)
+    inc     ecx
+    mov     dword [r8 + rcx*4], GPU_PASCAL_SHARED_WINDOW
     inc     ecx
 
     PB_SEM_RELEASE

@@ -21,7 +21,7 @@ OBJS := \
 	$(BUILD)/pretok.o \
 	$(BUILD)/math.o
 
-.PHONY: all clean audit test-hello test-gguf-cpu test-sampling
+.PHONY: all clean audit test-hello test-sass test-gguf-cpu test-sampling
 
 all: $(BUILD)/asm-llm-gpu
 
@@ -85,6 +85,13 @@ test-hello: $(BUILD)/nvrm.o | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_hello.o test_hello.asm
 	$(LD) $(LDFLAGS) -o $(BUILD)/test_hello $(BUILD)/nvrm.o $(BUILD)/test_hello.o
 	$(BUILD)/test_hello
+
+# SM61 test kernels vs CUDA ptxas / nvdisasm (verification tools only)
+PTXAS    ?= ptxas
+NVDISASM ?= nvdisasm
+test-sass: | $(BUILD)
+	nasm -Werror -f bin -I. -o $(BUILD)/hello_sm61.bin test_sass_sm61.asm
+	python3 -I check_sass_sm61.py $(BUILD)/hello_sm61.bin hello_sm61.ptx --ptxas $(PTXAS) --nvdisasm $(NVDISASM)
 
 clean:
 	rm -rf $(BUILD)
