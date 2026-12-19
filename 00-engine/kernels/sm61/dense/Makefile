@@ -110,3 +110,8 @@ test-swiglu: $(BUILD)/nvrm.o | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_swiglu_batch_f32.o test_swiglu_batch_f32.asm
 	$(LD) $(LDFLAGS) -o $(BUILD)/test_swiglu_batch_f32 $(BUILD)/nvrm.o $(BUILD)/test_swiglu_batch_f32.o
 	$(BUILD)/test_swiglu_batch_f32
+
+test-swiglu-f16: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_swiglu_batch_outf16.o test_swiglu_batch_outf16.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_swiglu_batch_outf16 $(BUILD)/nvrm.o $(BUILD)/test_swiglu_batch_outf16.o
+	$(BUILD)/test_swiglu_batch_outf16
