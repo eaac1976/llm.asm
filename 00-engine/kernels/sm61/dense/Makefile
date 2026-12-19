@@ -92,7 +92,7 @@ NVDISASM ?= nvdisasm
 test-sass: | $(BUILD)
 	nasm -Werror -f bin -I. -o $(BUILD)/hello_sm61.bin test_sass_sm61.asm
 	python3 -I check_sass_sm61.py $(BUILD)/hello_sm61.bin hello_sm61.ptx --ptxas $(PTXAS) --nvdisasm $(NVDISASM)
-	@for k in copy_last_x rmsnorm_batch_outf16 swiglu_batch_f32 swiglu_batch_outf16 swiglu_vec argmax_p2 argmax_p1 rmsnorm quant_q8_1_vec rmsnorm_q8_1 matvec_q4_k_q8_1 matvec_q4_k_q8_1_4w matvec_swiglu_q4_k_q8_1 matvec_q6_k_q8_1 matvec_q6_k_q8_1_4w embed_dequant matvec_q8_0; do \
+	@for k in copy_last_x rmsnorm_batch_outf16 swiglu_batch_f32 swiglu_batch_outf16 swiglu_vec argmax_p2 argmax_p1 rmsnorm quant_q8_1_vec rmsnorm_q8_1 matvec_q4_k_q8_1 matvec_q4_k_q8_1_4w matvec_swiglu_q4_k_q8_1 matvec_q6_k_q8_1 matvec_q6_k_q8_1_4w embed_dequant matvec_q8_0 rmsnorm_matvec_q8_0 matvec_q8_0_4w matvec_swiglu_q8_0 rmsnorm_matvec_swiglu_q8_0; do \
 		printf 'bits 64\n%%include "sass_sm61.inc"\n%%include "%s_sm61.inc"\n' "$$k" > $(BUILD)/sass_$$k.asm; \
 		nasm -Werror -f bin -I. -o $(BUILD)/$${k}_sm61.bin $(BUILD)/sass_$$k.asm; \
 		$(PTXAS) -arch=sm_61 $${k}_sm61.ptx -o $(BUILD)/$${k}_sm61.cubin; \
