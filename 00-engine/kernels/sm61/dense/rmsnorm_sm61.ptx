@@ -1,0 +1,112 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_rmsnorm(
+    .param .u64 out_va,
+    .param .u64 in_va,
+    .param .u64 w_va,
+    .param .u32 dim,
+    .param .f32 eps,
+    .param .f32 inv_dim
+)
+{
+    .shared .align 16 .b8 smem[32];
+    .reg .pred  %p<2>;
+    .reg .u32   %tidx, %lane, %warp, %dim, %i, %off, %saddr;
+    .reg .f32   %eps, %inv_dim, %ss, %t, %inv_rms, %x<4>, %w<4>;
+    .reg .u64   %obase, %ibase, %wbase, %boff, %pi, %pw, %po;
+
+    ld.param.u64 %obase,   [out_va];
+    ld.param.u64 %ibase,   [in_va];
+    ld.param.u64 %wbase,   [w_va];
+    ld.param.u32 %dim,     [dim];
+    ld.param.f32 %eps,     [eps];
+    ld.param.f32 %inv_dim, [inv_dim];
+
+    mov.u32 %tidx, %tid.x;
+    and.b32 %lane, %tidx, 31;
+    shr.u32 %warp, %tidx, 5;
+    shl.b32 %i, %tidx, 2;
+    mov.f32 %ss, 0f00000000;
+
+SS_LOOP:
+    setp.ge.u32 %p1, %i, %dim;
+    @%p1 bra SS_REDUCE;
+    mul.wide.u32 %boff, %i, 4;
+    add.u64 %pi, %ibase, %boff;
+    ld.global.v4.f32 {%x0, %x1, %x2, %x3}, [%pi];
+    fma.rn.f32 %ss, %x0, %x0, %ss;
+    fma.rn.f32 %ss, %x1, %x1, %ss;
+    fma.rn.f32 %ss, %x2, %x2, %ss;
+    fma.rn.f32 %ss, %x3, %x3, %ss;
+    add.u32 %i, %i, 1024;
+    bra SS_LOOP;
+
+SS_REDUCE:
+    shfl.sync.bfly.b32 %t, %ss, 16, 0x1f, 0xffffffff;
+    add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 8, 0x1f, 0xffffffff;
+    add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 4, 0x1f, 0xffffffff;
+    add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 2, 0x1f, 0xffffffff;
+    add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 1, 0x1f, 0xffffffff;
+    add.f32 %ss, %ss, %t;
+
+    setp.eq.u32 %p1, %lane, 0;
+    shl.b32     %off, %warp, 2;
+    mov.u32 %saddr, smem;
+    add.u32 %saddr, %saddr, %off;
+    @%p1 st.shared.f32 [%saddr], %ss;
+    bar.sync 0;
+
+    setp.ne.u32 %p1, %warp, 0;
+    @%p1 bra AFTER_INV;
+
+    and.b32 %off, %lane, 7;
+    shl.b32 %off, %off, 2;
+    mov.u32 %saddr, smem;
+    add.u32 %saddr, %saddr, %off;
+    ld.shared.f32 %ss, [%saddr];
+    shfl.sync.bfly.b32 %t, %ss, 4, 0x1f, 0xffffffff;
+    add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 2, 0x1f, 0xffffffff;
+    add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 1, 0x1f, 0xffffffff;
+    add.f32 %ss, %ss, %t;
+    fma.rn.f32 %ss, %ss, %inv_dim, %eps;
+    rsqrt.approx.f32 %inv_rms, %ss;
+    setp.eq.u32 %p1, %tidx, 0;
+    @%p1 st.shared.f32 [smem], %inv_rms;
+
+AFTER_INV:
+    bar.sync 0;
+    ld.shared.f32 %inv_rms, [smem];
+    shl.b32 %i, %tidx, 2;
+
+WR_LOOP:
+    setp.ge.u32 %p1, %i, %dim;
+    @%p1 bra DONE;
+    mul.wide.u32 %boff, %i, 4;
+    add.u64 %pi, %ibase, %boff;
+    add.u64 %pw, %wbase, %boff;
+    add.u64 %po, %obase, %boff;
+    ld.global.v4.f32 {%x0, %x1, %x2, %x3}, [%pi];
+    ld.global.v4.f32 {%w0, %w1, %w2, %w3}, [%pw];
+    mul.f32 %x0, %x0, %inv_rms;
+    mul.f32 %x1, %x1, %inv_rms;
+    mul.f32 %x2, %x2, %inv_rms;
+    mul.f32 %x3, %x3, %inv_rms;
+    mul.f32 %x0, %x0, %w0;
+    mul.f32 %x1, %x1, %w1;
+    mul.f32 %x2, %x2, %w2;
+    mul.f32 %x3, %x3, %w3;
+    st.global.v4.f32 [%po], {%x0, %x1, %x2, %x3};
+    add.u32 %i, %i, 1024;
+    bra WR_LOOP;
+
+DONE:
+    ret;
+}

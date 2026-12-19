@@ -1,0 +1,137 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_argmax_p1(
+    .param .u64 logits_va,
+    .param .u64 scratch_va,
+    .param .u32 vocab_size
+)
+{
+    .shared .align 16 .b8 smem[64]; // [0..31]=f32 vals, [32..63]=u32 idxs
+    .reg .pred  %p<2>;
+    .reg .u32   %tidx, %bx, %lane, %warp, %idx, %V, %bidx, %oidx, %off, %tmp, %saddr;
+    .reg .f32   %bval, %oval, %v<4>;
+    .reg .u64   %lbase, %sbase, %boff, %pl, %ps;
+
+    ld.param.u64 %lbase, [logits_va];
+    ld.param.u64 %sbase, [scratch_va];
+    ld.param.u32 %V,     [vocab_size];
+
+    mov.u32 %tidx, %tid.x;
+    mov.u32 %bx,   %ctaid.x;
+    and.b32 %lane, %tidx, 31;
+    shr.u32 %warp, %tidx, 5;
+
+    mov.f32 %bval, 0fF1800000; // -1.267e30f
+    mov.u32 %bidx, 0;
+
+    mad.lo.u32 %idx, %bx, 256, %tidx;
+    shl.b32    %idx, %idx, 2;
+
+LOOP:
+    setp.ge.u32 %p1, %idx, %V;
+    @%p1 bra REDUCE;
+
+    mul.wide.u32 %boff, %idx, 4;
+    add.u64      %pl, %lbase, %boff;
+    ld.global.v4.f32 {%v0, %v1, %v2, %v3}, [%pl];
+
+    setp.gt.f32 %p1, %v0, %bval;
+    selp.f32    %bval, %v0, %bval, %p1;
+    selp.u32    %bidx, %idx, %bidx, %p1;
+
+    add.u32     %tmp, %idx, 1;
+    setp.gt.f32 %p1, %v1, %bval;
+    selp.f32    %bval, %v1, %bval, %p1;
+    selp.u32    %bidx, %tmp, %bidx, %p1;
+
+    add.u32     %tmp, %idx, 2;
+    setp.gt.f32 %p1, %v2, %bval;
+    selp.f32    %bval, %v2, %bval, %p1;
+    selp.u32    %bidx, %tmp, %bidx, %p1;
+
+    add.u32     %tmp, %idx, 3;
+    setp.gt.f32 %p1, %v3, %bval;
+    selp.f32    %bval, %v3, %bval, %p1;
+    selp.u32    %bidx, %tmp, %bidx, %p1;
+
+    add.u32 %idx, %idx, 65536;
+    bra LOOP;
+
+REDUCE:
+    shfl.sync.bfly.b32 %oval, %bval, 16, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %bidx, 16, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %bval;
+    selp.f32    %bval, %oval, %bval, %p1;
+    selp.u32    %bidx, %oidx, %bidx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %bval, 8, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %bidx, 8, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %bval;
+    selp.f32    %bval, %oval, %bval, %p1;
+    selp.u32    %bidx, %oidx, %bidx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %bval, 4, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %bidx, 4, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %bval;
+    selp.f32    %bval, %oval, %bval, %p1;
+    selp.u32    %bidx, %oidx, %bidx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %bval, 2, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %bidx, 2, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %bval;
+    selp.f32    %bval, %oval, %bval, %p1;
+    selp.u32    %bidx, %oidx, %bidx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %bval, 1, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %bidx, 1, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %bval;
+    selp.f32    %bval, %oval, %bval, %p1;
+    selp.u32    %bidx, %oidx, %bidx, %p1;
+
+    setp.eq.u32 %p1, %lane, 0;
+    shl.b32     %off, %warp, 2;
+    mov.u32 %saddr, smem;
+    add.u32 %saddr, %saddr, %off;
+    @%p1 st.shared.f32 [%saddr], %bval;
+    @%p1 st.shared.u32 [%saddr + 32], %bidx;
+    bar.sync 0;
+
+    setp.ne.u32 %p1, %warp, 0;
+    @%p1 bra DONE;
+
+    and.b32 %off, %lane, 7;
+    shl.b32 %off, %off, 2;
+    mov.u32 %saddr, smem;
+    add.u32 %saddr, %saddr, %off;
+    ld.shared.f32 %bval, [%saddr];
+    ld.shared.u32 %bidx, [%saddr + 32];
+
+    shfl.sync.bfly.b32 %oval, %bval, 4, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %bidx, 4, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %bval;
+    selp.f32    %bval, %oval, %bval, %p1;
+    selp.u32    %bidx, %oidx, %bidx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %bval, 2, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %bidx, 2, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %bval;
+    selp.f32    %bval, %oval, %bval, %p1;
+    selp.u32    %bidx, %oidx, %bidx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %bval, 1, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %bidx, 1, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %bval;
+    selp.f32    %bval, %oval, %bval, %p1;
+    selp.u32    %bidx, %oidx, %bidx, %p1;
+
+    setp.ne.u32 %p1, %lane, 0;
+    @%p1 bra DONE;
+    mul.wide.u32 %boff, %bx, 4;
+    add.u64      %ps, %sbase, %boff;
+    st.global.f32 [%ps + 0],   %bval;
+    st.global.u32 [%ps + 256], %bidx;
+DONE:
+    ret;
+}

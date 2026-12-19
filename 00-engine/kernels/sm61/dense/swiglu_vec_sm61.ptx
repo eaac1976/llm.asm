@@ -1,0 +1,45 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_swiglu_vec(
+    .param .u64 gate_va,
+    .param .u64 up_va,
+    .param .u32 H
+)
+{
+    .reg .pred  %p<2>;
+    .reg .u32   %tidx, %bx, %idx, %H;
+    .reg .u64   %gbase, %ubase, %boff, %pg, %pu;
+    .reg .f32   %g, %u, %t;
+
+    ld.param.u64 %gbase, [gate_va];
+    ld.param.u64 %ubase, [up_va];
+    ld.param.u32 %H,     [H];
+
+    mov.u32 %tidx, %tid.x;
+    mov.u32 %bx,   %ctaid.x;
+    mad.lo.u32  %idx, %bx, 256, %tidx;
+    setp.ge.u32 %p1, %idx, %H;
+    @%p1 bra DONE;
+
+    mul.wide.u32 %boff, %idx, 4;
+    add.u64 %pg, %gbase, %boff;
+    add.u64 %pu, %ubase, %boff;
+
+    ld.global.f32 %g, [%pg];
+    ld.global.f32 %u, [%pu];
+
+    mul.f32        %t, %g, 0fBFB8AA3B;   // -log2(e)
+    max.f32        %t, %t, 0fC2A00000;   // -80.0
+    min.f32        %t, %t, 0f42A00000;   // +80.0
+    ex2.approx.f32 %t, %t;
+    add.f32        %t, %t, 0f3F800000;   // +1.0
+    rcp.approx.f32 %t, %t;
+    mul.f32        %g, %g, %t;
+    mul.f32        %g, %g, %u;
+
+    st.global.f32 [%pg], %g;
+DONE:
+    ret;
+}

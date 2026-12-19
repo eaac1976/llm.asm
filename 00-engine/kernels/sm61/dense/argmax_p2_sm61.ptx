@@ -1,0 +1,67 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_argmax_p2(
+    .param .u64 scratch_va,
+    .param .u64 state_va
+)
+{
+    .reg .pred  %p<2>;
+    .reg .u32   %tidx, %idx, %oidx;
+    .reg .f32   %val, %oval;
+    .reg .u64   %sbase, %stbase, %boff, %ps;
+
+    ld.param.u64 %sbase,  [scratch_va];
+    ld.param.u64 %stbase, [state_va];
+
+    mov.u32      %tidx, %tid.x;
+    mul.wide.u32 %boff, %tidx, 4;
+    add.u64      %ps, %sbase, %boff;
+
+    ld.global.f32 %val,  [%ps + 0];
+    ld.global.u32 %idx,  [%ps + 256];
+    ld.global.f32 %oval, [%ps + 128];
+    ld.global.u32 %oidx, [%ps + 384];
+
+    setp.gt.f32 %p1, %oval, %val;
+    selp.f32    %val, %oval, %val, %p1;
+    selp.u32    %idx, %oidx, %idx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %val, 16, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %idx, 16, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %val;
+    selp.f32    %val, %oval, %val, %p1;
+    selp.u32    %idx, %oidx, %idx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %val, 8, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %idx, 8, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %val;
+    selp.f32    %val, %oval, %val, %p1;
+    selp.u32    %idx, %oidx, %idx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %val, 4, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %idx, 4, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %val;
+    selp.f32    %val, %oval, %val, %p1;
+    selp.u32    %idx, %oidx, %idx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %val, 2, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %idx, 2, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %val;
+    selp.f32    %val, %oval, %val, %p1;
+    selp.u32    %idx, %oidx, %idx, %p1;
+
+    shfl.sync.bfly.b32 %oval, %val, 1, 0x1f, 0xffffffff;
+    shfl.sync.bfly.b32 %oidx, %idx, 1, 0x1f, 0xffffffff;
+    setp.gt.f32 %p1, %oval, %val;
+    selp.f32    %val, %oval, %val, %p1;
+    selp.u32    %idx, %oidx, %idx, %p1;
+
+    setp.ne.u32 %p1, %tidx, 0;
+    @%p1 bra DONE;
+    st.global.u32 [%stbase + 8],  %idx;
+    st.global.f32 [%stbase + 12], %val;
+DONE:
+    ret;
+}
