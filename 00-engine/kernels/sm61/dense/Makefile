@@ -126,3 +126,13 @@ test-argmax: $(BUILD)/nvrm.o | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_argmax_sm61.o test_argmax_sm61.asm
 	$(LD) $(LDFLAGS) -o $(BUILD)/test_argmax_sm61 $(BUILD)/nvrm.o $(BUILD)/test_argmax_sm61.o
 	$(BUILD)/test_argmax_sm61
+
+test-tier1: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_tier1_sm61.o test_tier1_sm61.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_tier1_sm61 $(BUILD)/nvrm.o $(BUILD)/test_tier1_sm61.o
+	$(BUILD)/test_tier1_sm61
+
+test-tier1: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_tier1_sm61.o test_tier1_sm61.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_tier1_sm61 $(BUILD)/nvrm.o $(BUILD)/test_tier1_sm61.o
+	$(BUILD)/test_tier1_sm61
