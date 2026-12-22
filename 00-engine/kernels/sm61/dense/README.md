@@ -25,7 +25,7 @@ working end-to-end on Pascal hardware with **batched prefill enabled by default*
 | `Qwen3-4B-Q4_K_M` | `pp256` | — | `162.68` | **`319.94 tok/s`** | — | `366.93 ± 4.39` | `0.87×` |
 | `Qwen3-4B-Q4_K_M` | `tg128` | `19.05 tok/s` | `18.91` | **`18.91 tok/s`** | — | `22.33 ± 0.72` | `0.85×` |
 
-(Batched v3 uses double-buffered `10 KiB` SMEM, `1 bar.sync`/tile, `1-row/4-thr` `ld.global.v2.u32` software-pipelined prefetch overlapped with `128` `dp4a.s32.s32` ops, hoisted `Q4_K` zero-point flush, `.maxnreg 64` for `Q8_0` (`4` CTAs/SM) and `.maxnreg 80` for `Q4_K`/`Q6_K` (`3` CTAs/SM), with `0` spills and `0 c[0x2]`.)
+(Batched v3 uses double-buffered `10 KiB` SMEM, `1 bar.sync`/tile, `1-row/4-thr` `ld.global.v2.u32` software-pipelined prefetch overlapped with `128` `dp4a.s32.s32` ops, hoisted `Q4_K` zero-point flush, `.maxnreg 64` for `Q8_0` (`4` CTAs/SM) and `.maxnreg 80` for `Q4_K`/`Q6_K` (`3` CTAs/SM), with `0` spills and `0 c[0x2]`. Follow-up commit `2d6c13c` lowered QMD register counts to match `ptxas` (`q4k_4w=40`, `q4k_1w=32`, `q6k_4w=32`, `q6k_1w=32`) and enabled `4w` split-K decode for `M <= 2048 || (M <= 5120 && K >= 2048)` — in a separate clean idle-GPU 3-run paired A/B test (`0 Xid`), `Qwen3-0.6B-Q4_K_M` `tg128` improved from **`93.34` → `100.38 tok/s`** `[100.23, 100.57, 100.35]` and `Qwen3-4B-Q4_K_M` improved from **`18.56` → `18.71 tok/s`** `[18.71, 18.71, 18.70]`.)
 
 - `make test-sass`: **47/47** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** enforced automatically).
 - `nvdisasm -b SM61` decodes the full `kernels_sm61.o` pack cleanly.
@@ -37,14 +37,44 @@ working end-to-end on Pascal hardware with **batched prefill enabled by default*
 | `nvrm.asm` init | `PASCAL_CHANNEL_GPFIFO_A (0xC06F)`, `PASCAL_COMPUTE_B (0xC1C0)`, `PASCAL_DMA_COPY_B (0xC1B5)`, SYNC context share, host `SEMAPHOREA..D` releases, per-channel USERD offsets, 32-bit memory windows, throttled and non-throttled local memory |
 | `gpu_fill_qmd_base` | `QMDv02_01`: 32-bit `PROGRAM_OFFSET` from `gpu_set_program_region`, parameters at `c[0x0][0x140]`, `QMDP_DW4_DEP_LINK` chaining |
 | `kernels_sm61.asm` | 47 real SM61 kernels: 25 decode + 4 shared utility + 11 Fase A prefill (`embed_batch*`, `qk_norm_rope_kv_batch*`, `causal_gqa_batch*`) + 6 Fase B prefill (`rmsnorm_quant_q8_batch`, `quant_q8_batch`, `swiglu_quant_q8_batch`, `gemm_dp4a_{q8_0,q4_k,q6_k}`); unused SM70/SM86 HMMA/IMMA symbols remain `EXIT`-only stubs |
-| `gpu_model.asm` | Migrated to `QMDv02_01`, `c[0x0][0x140]`, Pascal `SEMAPHOREA..D` host release, `gpu_set_program_region` before baking QMDs, fixed `BIAS_POINTERS` (`0x1b8` decode / `0x1a0` prefill), unified `Q8_0` DP4A batched prefill pipeline |
+| `gpu_model.asm` | Migrated to `QMDv02_01`, `c[0x0][0x140]`, Pascal `SEMAPHOREA..D` host release, `gpu_set_program_region` before baking QMDs, fixed `BIAS_POINTERS` (`0x1b8` decode / `0x1a0` prefill), unified `Q8_0` DP4A batched prefill pipeline, `ptxas`-matched decode QMD regs (`32/40`) and `4w` split-K for `M <= 2048` or `M <= 5120 && K >= 2048` |
 | `targets/nvidia-gp10x.mk` | Linux-static target manifest (`UNPORTED_BINS := qwen35 multi-arch asm-llm-gpu-os`, `SASS_OBJECTS := kernels/sm61/dense/build/kernels_sm61.o`) |
 | Remaining (optional) | Double-buffered / `128×64` or split-K `DP4A` GEMM tuning to push `pp256` closer to `llama.cpp`, and `tools/sass-toolchain --arch SM61` support for `make verify-sass` |
 
+## Build, Test & Run (Pascal `SM61`)
+
+Runtime requires only the proprietary NVIDIA driver (`580.x` tested) and builds with **only `nasm` and `ld`** (zero `libc`, zero `libcuda.so`, zero CUDA toolkit at runtime). CUDA 12.x (`ptxas`, `nvdisasm`, `cuobjdump`) is only needed for `make test-sass`.
+
 ```sh
-make test-sass          # all 47 SM61 kernels == ptxas bytes, 0 c[0x2] (needs CUDA 12.x)
-make                    # builds static zero-libc build/asm-llm-gpu with kernels_sm61.o
-./build/asm-llm-gpu -m /path/to/Qwen3-0.6B-Q4_K_M.gguf --kv-fp16 -p "What is 2+2?" -n 64
+cd 00-engine/kernels/sm61/dense
+
+# 1. Build the static zero-libc binary (build/asm-llm-gpu, ~205 KiB)
+make
+
+# 2. Verify all 47 SM61 kernels match ptxas byte-for-byte (0 c[0x2])
+make test-sass
+
+# 3. Hardware smoke tests on GPU (expect zero Xids in dmesg/journalctl)
+make test-hello test-prefill-a test-prefill-b
+# Optional full suite:
+# make test-copy-last-x test-rmsnorm test-swiglu test-swiglu-f16 test-argmax \
+#      test-tier1 test-tier2 test-q8 test-kquant test-gqa test-decode-extra
+
+# 4. Run Qwen3-0.6B (chat template enabled by default; add --think for Qwen3 <think> mode)
+./build/asm-llm-gpu -m /path/to/Qwen3-0.6B-Q4_K_M.gguf --kv-fp16 --think \
+    -p "What is the capital of France?" -n 128
+
+# 5. Run Qwen3-4B on a 4 GiB P2000 (--max-seq 1024 keeps VRAM under desktop headroom)
+./build/asm-llm-gpu -m /path/to/Qwen3-4B-Q4_K_M.gguf --kv-fp16 --max-seq 1024 --think \
+    -p "What is the capital of France?" -n 128
+
+# Useful flags:
+#   --raw           disable Qwen3 chat template (literal prompt continuation)
+#   --chat          interactive multi-turn chat loop
+#   --pp-serial     force serial prefill (for comparing against batched DP4A prefill)
+#   --bench-pp N    benchmark prompt processing with N tokens
+#   --bench-tg N    benchmark token generation with N tokens
+#   --kv-fp32       use FP32 KV cache instead of FP16
 ```
 
 The rest of this README describes the Volta engine this directory was copied from.
