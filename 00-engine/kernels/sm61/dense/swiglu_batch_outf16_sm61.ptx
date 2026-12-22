@@ -76,10 +76,10 @@
     add.f32 %t2, %t2, %one;
     add.f32 %t3, %t3, %one;
 
-    rcp.approx.f32 %t0, %t0;
-    rcp.approx.f32 %t1, %t1;
-    rcp.approx.f32 %t2, %t2;
-    rcp.approx.f32 %t3, %t3;
+    rcp.approx.ftz.f32 %t0, %t0;
+    rcp.approx.ftz.f32 %t1, %t1;
+    rcp.approx.ftz.f32 %t2, %t2;
+    rcp.approx.ftz.f32 %t3, %t3;
 
     mul.f32 %g0, %g0, %t0;
     mul.f32 %g1, %g1, %t1;

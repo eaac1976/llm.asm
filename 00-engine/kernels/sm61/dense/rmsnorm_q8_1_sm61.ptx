@@ -87,7 +87,7 @@ SS_DONE:
     add.f32 %ss, %ss, %t;
 
     fma.rn.f32       %ss, %ss, %inv_dim, %eps;
-    rsqrt.approx.f32 %rrms, %ss;
+    rsqrt.approx.ftz.f32 %rrms, %ss;
     @%p2 st.shared.f32 [smem], %rrms;
 
 SKIP_T0:
@@ -160,7 +160,7 @@ SKIP_T0:
     cvt.f32.f16    %sx8, %h2;
     mul.f32        %sx8, %sx8, 0f3E000000;
 
-    rcp.approx.f32 %invd, %amax;
+    rcp.approx.ftz.f32 %invd, %amax;
     setp.gt.f32    %p1, %amax, 0f00000000;
     @%p2 st.global.v2.f32 [%pxds], {%dx, %sx8};
 

@@ -6,10 +6,15 @@ launch wiring in `gpu_model.asm`, and the Linux-static `asm-llm-gpu` binary are
 now working on Pascal hardware.
 
 **Status on a Quadro P2000 (4 GiB, SM61, driver 580.196.07):**
-- `make test-sass`: **30/30** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`).
-- `nvdisasm -b SM61` decodes the full `89,856`-byte `kernels_sm61.o` pack cleanly.
+- **Real LLM inference works end-to-end with zero Xids** using `--pp-serial`:
+  - `Qwen3-0.6B-Q4_K_M.gguf` (`--kv-fp16`, greedy): `"2 + 2 equals 4."` — prefill `141.96 tok/s`, decode **`93.80 tok/s`**
+  - `Qwen3-0.6B-Q4_K_M.gguf` (`--kv-fp32`, greedy): `"2 + 2 = 4."` — prefill `145.07 tok/s`, decode **`94.25 tok/s`**
+  - `Qwen3-0.6B-Q4_K_M.gguf` (`--kv-fp16`, `--temp 0.6 --top-k 20`): coherent 36-token answer — decode **`104.67 tok/s`**
+  - `Qwen3-0.6B-Q8_0.gguf` (`--kv-fp16`, greedy): `"2 + 2 = 4."` — prefill `142.45 tok/s`, decode **`97.66 tok/s`**
+- `make test-sass`: **30/30** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** after converting `rcp.approx.f32`/`rsqrt.approx.f32` to `.ftz`).
+- `nvdisasm -b SM61` decodes the full `kernels_sm61.o` pack cleanly.
 - Hardware smoke tests pass with zero Xids: `test-hello`, `test-copy-last-x`, `test-rmsnorm`, `test-swiglu`, `test-swiglu-f16`, `test-argmax`, `test-tier1`, `test-tier2`, `test-q8`, `test-kquant`, `test-gqa`, `test-decode-extra`.
-- `build/asm-llm-gpu` (`161 KiB` static zero-libc ELF, `GNU_STACK RW`, no `INTERP`) runs end-to-end `--pp-serial` decode (FP16 KV, FP32 KV, greedy, and `--temp 0.8 --top-k 40` sampled) on a synthetic 2-layer `qwen3-0.6b` GGUF (`tools/trace/synth_gguf.py`) with zero Xids.
+- `build/asm-llm-gpu` (`161 KiB` static zero-libc ELF, `GNU_STACK RW`, no `INTERP`).
 
 | Piece | Pascal state |
 | --- | --- |
@@ -18,12 +23,12 @@ now working on Pascal hardware.
 | `kernels_sm61.asm` | 30 real SM61 kernels (full single-token decode + shared utility kernels) verified vs `ptxas` and on P2000; 26 unported prefill/HMMA/IMMA symbols exported as explicit `EXIT`-only stubs |
 | `gpu_model.asm` | Migrated to `QMDv02_01`, `c[0x0][0x140]`, Pascal `SEMAPHOREA..D` host release, `gpu_set_program_region` called before baking QMD slots, fixed `k_rmsnorm_matvec_q8_0` (`0x168/0x170/0x174`) and `BIAS_POINTERS` (`0x1b8`) |
 | `targets/nvidia-gp10x.mk` | Linux-static target manifest (`UNPORTED_BINS := qwen35 multi-arch asm-llm-gpu-os`, `SASS_OBJECTS := kernels/sm61/dense/build/kernels_sm61.o`) |
-| Remaining | Real GGUF model verification (the P2000 has 4 GiB VRAM), SM61 batch prefill kernels (currently `EXIT`-only stubs; use `--pp-serial`), banner text cleanup (`Tesla V100` / `SM70` labels in `main.asm`), and optional `tools/sass-toolchain --arch SM61` support for `make verify-sass` |
+| Remaining | SM61 batch prefill kernels (currently `EXIT`-only stubs; use `--pp-serial`), `llama.cpp` parity check via `verify_gguf.py`, and optional `tools/sass-toolchain --arch SM61` support for `make verify-sass` |
 
 ```sh
 make test-sass          # all 30 SM61 kernels == ptxas bytes, and nvdisasm -b SM61 decodes them (needs CUDA 12.x)
 make                    # builds static zero-libc build/asm-llm-gpu with kernels_sm61.o
-make test-hello test-q8 test-kquant test-gqa test-decode-extra   # hardware smoke tests on P2000
+./build/asm-llm-gpu -m /path/to/Qwen3-0.6B-Q4_K_M.gguf --pp-serial --kv-fp16 -p "What is 2+2?" -n 64
 ```
 
 The rest of this README describes the Volta engine this directory was copied from.

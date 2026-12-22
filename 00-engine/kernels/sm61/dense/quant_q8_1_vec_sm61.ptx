@@ -85,7 +85,7 @@
     cvt.f32.f16    %sx8, %h2;
     mul.f32        %sx8, %sx8, 0f3E000000;   // 0.125f
 
-    rcp.approx.f32 %invd, %amax;
+    rcp.approx.ftz.f32 %invd, %amax;
     setp.gt.f32    %p1, %amax, 0f00000000;
     @%p2 st.global.v2.f32 [%pxds], {%dx, %sx8};
 

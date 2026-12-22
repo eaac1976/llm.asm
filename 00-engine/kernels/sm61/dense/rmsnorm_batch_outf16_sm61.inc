@@ -1,8 +1,6 @@
 ; ============================================================================
-; rmsnorm_batch_outf16_sm61.inc - SM61 SASS for k_rmsnorm_batch_outf16
-; Generated from /tmp/rmsnorm_batch_outf16_sm61.cubin (1216 bytes, 18 regs, 32B smem)
-; c[0x0][0x140] out_va, 0x148 in_x_va, 0x150 norm_w_va, 0x158 state_va,
-; 0x160 dim, 0x164 eps, 0x168 inv_dim
+; rmsnorm_batch_outf16_sm61.inc - SM61 SASS for k_rmsnorm_batch_outf16 (zero c[0x2])
+; Generated from /tmp/rmsnorm_batch_outf16_sm61.cubin (1216 bytes)
 ; ============================================================================
 align 256
 k_rmsnorm_batch_outf16_sm61:
@@ -43,13 +41,13 @@ k_rmsnorm_batch_outf16_sm61:
     dq 0xe2400ffff889000f ; @!P1 BRA 0xa0 ;
     dq 0xf0f800000007000f ; SYNC ;
     dq 0x003fc000e3e007ed ; [control word]
-    dq 0x366c038002070e17 ; ISETP.GE.U32.AND P2, PT, R14, 0x20, PT ;
+    dq 0x366c038002070e0f ; ISETP.GE.U32.AND P1, PT, R14, 0x20, PT ;
     dq 0xef17007cf1070a04 ; SHFL.BFLY PT, R4, R10, 0x10, 0x1f ;
     dq 0x5c58000000a70405 ; FADD R5, R4, R10 ;
     dq 0x001fcc00fe000711 ; [control word]
     dq 0xf0c800000007000d ; S2R R13, SR_LANEID ;
     dq 0x4e0001800587080a ; XMAD R10, R8, c[0x0] [0x160], R3 ;
-    dq 0xe290000017800000 ; SSY 0x2d8 ;
+    dq 0xe290000015800000 ; SSY 0x2b8 ;
     dq 0x001cfc02fc80073f ; [control word]
     dq 0xef17007cf0870504 ; SHFL.BFLY PT, R4, R5, 0x8, 0x1f ;
     dq 0x5c58000000470506 ; FADD R6, R5, R4 ;
@@ -57,7 +55,7 @@ k_rmsnorm_batch_outf16_sm61:
     dq 0x003fb400e62017e4 ; [control word]
     dq 0x5c58000000470607 ; FADD R7, R6, R4 ;
     dq 0xef17007cf0270704 ; SHFL.BFLY PT, R4, R7, 0x2, 0x1f ;
-    dq 0x5b6a03800ff70d0f ; ISETP.NE.U32.AND P1, PT, R13, RZ, PT ;
+    dq 0x5b6a03800ff70d17 ; ISETP.NE.U32.AND P2, PT, R13, RZ, PT ;
     dq 0x001c4400fc8007fd ; [control word]
     dq 0xf0f0000000070002 ; DEPBAR {1} ;
     dq 0x5c5800000047070b ; FADD R11, R7, R4 ;
@@ -69,11 +67,11 @@ k_rmsnorm_batch_outf16_sm61:
     dq 0x001fc401fc8007ff ; [control word]
     dq 0x5c10000000d70d0e ; IADD R14, R13, R13 ;
     dq 0x5c58000000c70b05 ; FADD R5, R11, R12 ;
-    dq 0xef5c000000090405 ; @!P1 STS [R4], R5 ;
+    dq 0xef5c0000000a0405 ; @!P2 STS [R4], R5 ;
     dq 0x001ff400fea007ff ; [control word]
     dq 0xf0a81b8000070000 ; BAR.SYNC 0x0 ;
     dq 0xef98000000070000 ; MEMBAR.CTA ;
-    dq 0xf0f800000002000f ; @P2 SYNC ;
+    dq 0xf0f800000001000f ; @P1 SYNC ;
     dq 0x003fc400e7e00711 ; [control word]
     dq 0xef4e10000007ff08 ; LDS.U.128 R8, [RZ] ;
     dq 0xef4e10000107ff04 ; LDS.U.128 R4, [0x10] ;
@@ -86,16 +84,12 @@ k_rmsnorm_batch_outf16_sm61:
     dq 0x5c58000000a70808 ; FADD R8, R8, R10 ;
     dq 0x5c58000000670406 ; FADD R6, R4, R6 ;
     dq 0x4c98078005a70004 ; MOV R4, c[0x0][0x168] ;
-    dq 0x001fb400fec007f6 ; [control word]
+    dq 0x001c7400fe4007f6 ; [control word]
     dq 0x5c58000000670806 ; FADD R6, R8, R6 ;
     dq 0x5180020005970606 ; FFMA R6, R6, R4, c[0x0][0x164] ;
-    dq 0x36be038080070697 ; FSETP.GEU.AND P2, PT, |R6|, 1.175494350822287508e-38, PT ;
-    dq 0x003f9000e3a007f2 ; [control word]
-    dq 0x3868004b800a0606 ; @!P2 FMUL R6, R6, 16777216 ;
-    dq 0x5080000000570604 ; MUFU.RSQ R4, R6 ;
-    dq 0x38680045800a0404 ; @!P2 FMUL R4, R4, 4096 ;
-    dq 0x001fbc00ffa000f1 ; [control word]
-    dq 0xef5c00000009ff04 ; @!P1 STS [RZ], R4 ;
+    dq 0x5080000000570606 ; MUFU.RSQ R6, R6 ;
+    dq 0x001fbc00ffa008f1 ; [control word]
+    dq 0xef5c0000000aff06 ; @!P2 STS [RZ], R6 ;
     dq 0xf0f800000007000f ; SYNC ;
     dq 0x50b0000000070f00 ; NOP ;
     dq 0x001ffc00fd0007ef ; [control word]
@@ -118,11 +112,11 @@ k_rmsnorm_batch_outf16_sm61:
     dq 0x4c10080005170f0f ; IADD.X R15, R15, c[0x0][0x144] ;
     dq 0x3848000000270309 ; SHL R9, R3.reuse, 0x2 ;
     dq 0x3828000001e70307 ; SHR.U32 R7, R3, 0x1e ;
-    dq 0x001fd840fe220ff6 ; [control word]
+    dq 0x001fd840fe2207f6 ; [control word]
     dq 0x5c10800000070904 ; IADD R4.CC, R9.reuse, R0 ;
     dq 0x5c10080000270705 ; IADD.X R5, R7.reuse, R2 ;
     dq 0x4c10800005470908 ; IADD R8.CC, R9, c[0x0][0x150] ;
-    dq 0x001fc000f64007f0 ; [control word]
+    dq 0x001fc001f64007f0 ; [control word]
     dq 0x4c10080005570709 ; IADD.X R9, R7, c[0x0][0x154] ;
     dq 0xeed6200000070404 ; LDG.E.128 R4, [R4] ;
     dq 0x1c00000040070303 ; IADD32I R3, R3, 0x400 ;
@@ -155,6 +149,10 @@ k_rmsnorm_batch_outf16_sm61:
     dq 0x3604051000170707 ; XMAD.PSL.CLO R7, R7, 0x1, R10 ;
     dq 0xeedd200000070406 ; STG.E.64 [R4], R6 ;
     dq 0x001ffc00ffe007fd ; [control word]
-    dq 0xe2400fffec08000f ; @!P0 BRA 0x370 ;
+    dq 0xe2400fffec08000f ; @!P0 BRA 0x350 ;
     dq 0xe30000000007000f ; EXIT ;
-    dq 0xe2400fffff87000f ; BRA 0x4b8 ;
+    dq 0xe2400fffff87000f ; BRA 0x498 ;
+    dq 0x001f8000fc0007e0 ; [control word]
+    dq 0x50b0000000070f00 ; NOP;
+    dq 0x50b0000000070f00 ; NOP;
+    dq 0x50b0000000070f00 ; NOP;

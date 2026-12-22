@@ -91,7 +91,7 @@ SS_DONE:
     add.f32 %tmp, %tmp, %x2;
     add.f32 %sum, %sum, %tmp;
     fma.rn.f32 %sum, %sum, %inv_dim, %eps;
-    rsqrt.approx.f32 %rrms, %sum;
+    rsqrt.approx.ftz.f32 %rrms, %sum;
     @%p2 st.shared.f32 [smem + 0], %rrms;
 SKIP_W0:
     bar.sync 0;

@@ -1,5 +1,5 @@
 ; ============================================================================
-; main.asm - Pure x86-64 NASM + Hand-Assembled Volta SM70 SASS GPU LLM Engine CLI
+; main.asm - Pure x86-64 NASM + Hand-Assembled Pascal SM61 SASS GPU LLM Engine CLI
 ;            Zero libc. Zero libcuda.so. Zero nvcc. Zero ptxas.
 ;
 ; Usage:
@@ -84,8 +84,8 @@ msg_err_par_dup:   db "[ERR] Conflicting or duplicate --pp/--tp options specifie
 msg_err_par_dual:  db "[ERR] --pp/--tp > 1 requires the dual-GPU NVLink build (unsupported in single-GPU build)", 10, 0
 msg_err_par_bad:   db "[ERR] Unsupported --pp/--tp count (expected 1 in single-GPU build)", 10, 0
 msg_err_gpu_step:  db 10, "[FAIL] GPU inference step failed (wait timeout or invalid state)", 10, 0
-msg_banner:     db "=== llm.asm Phase 07: Pure x86-64 NASM + Hand-Assembled Volta SM70 SASS ===", 10
-                db "    Zero libcuda.so | Zero libc | Zero nvcc/ptxas | Direct NVRM+GPFIFO+QMDv02_02", 10, 0
+msg_banner:     db "=== llm.asm Pascal SM61: Pure x86-64 NASM + Hand-Assembled SM61 SASS ===", 10
+                db "    Zero libcuda.so | Zero libc | Zero nvcc/ptxas | Direct NVRM+GPFIFO+QMDv02_01", 10, 0
 msg_load_ok:    db "[OK] Loaded model into VRAM + baked ", 0
 msg_load_qmds:  db "-QMD chained GPU graph (", 0
 msg_ms_end:     db " ms)", 10, 0
@@ -93,7 +93,7 @@ msg_load_err:   db "[FAIL] gpu_model_init failed: err=", 0
 msg_rm_err:     db " rmStatus=", 0
 msg_prompt_tok: db "[..] Prompt tokens: ", 0
 msg_sep:        db 10, "--- Output ---", 10, 0
-msg_stats1:     db 10, "--- Perf (Tesla V100, pure SM70 SASS, 0 libcuda) ---", 10, "Prefill: ", 0
+msg_stats1:     db 10, "--- Perf (Pascal GP10x, pure SM61 SASS, 0 libcuda) ---", 10, "Prefill: ", 0
 msg_stats2:     db " tok in ", 0
 msg_stats3:     db " ms (", 0
 msg_stats4:     db " tok/s)", 10, "Decode:  ", 0

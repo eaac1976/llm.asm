@@ -35,7 +35,7 @@
     min.f32        %t, %t, 0f42A00000;   // +80.0
     ex2.approx.f32 %t, %t;
     add.f32        %t, %t, 0f3F800000;   // +1.0
-    rcp.approx.f32 %t, %t;
+    rcp.approx.ftz.f32 %t, %t;
     mul.f32        %g, %g, %t;
     mul.f32        %g, %g, %u;
 
