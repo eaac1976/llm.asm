@@ -1,0 +1,165 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_qk_norm_rope_kv_batch(
+    .param .u64 pqkv_va,
+    .param .u64 q_norm_va,
+    .param .u64 k_norm_va,
+    .param .u64 k_cache_l_va,
+    .param .u64 v_cache_l_va,
+    .param .u64 rope_cos_va,
+    .param .u64 rope_sin_va,
+    .param .u64 state_va,
+    .param .u32 qkv_dim,
+    .param .u32 n_heads,
+    .param .u32 n_kv_heads,
+    .param .u32 kv_head_stride,
+    .param .f32 rms_eps,
+    .param .f32 inv_hdim,
+    .param .u32 do_qk_norm,
+    .param .u32 pad
+)
+{
+    .reg .pred  %p<3>;
+    .reg .u32   %lane, %h, %b, %qkv_dim, %n_heads, %n_kv_heads, %kv_stride;
+    .reg .u32   %start_pos, %pos, %do_norm, %kh, %t0, %t1;
+    .reg .f32   %v<4>, %c0, %c1, %s0, %s1, %nw<4>;
+    .reg .f32   %sum, %tmp, %eps, %inv_hd, %rrms;
+    .reg .f32   %o0, %o1, %o2, %o3, %p0f, %p1f, %p2f, %p3f, %p4f, %p5f;
+    .reg .u64   %pqkv, %pstate, %pcos, %psin, %pnw, %pk, %pv, %pvec, %boff;
+
+    mov.u32 %lane, %laneid;
+    mov.u32 %h,    %ctaid.x;
+    mov.u32 %b,    %ctaid.y;
+
+    ld.param.u64 %pqkv,      [pqkv_va];
+    ld.param.u64 %pstate,    [state_va];
+    ld.param.u32 %qkv_dim,   [qkv_dim];
+    ld.param.u32 %n_heads,   [n_heads];
+    ld.param.u32 %do_norm,   [do_qk_norm];
+
+    ld.global.u32 %start_pos, [%pstate + 20];
+    add.u32 %pos, %start_pos, %b;
+
+    mul.lo.u32 %t0, %b, %qkv_dim;
+    mul.wide.u32 %boff, %t0, 4;
+    add.u64 %pqkv, %pqkv, %boff;
+
+    ld.param.u64 %pcos, [rope_cos_va];
+    ld.param.u64 %psin, [rope_sin_va];
+    mad.lo.u32 %t0, %pos, 64, %lane;
+    mul.wide.u32 %boff, %t0, 4;
+    add.u64 %pcos, %pcos, %boff;
+    add.u64 %psin, %psin, %boff;
+    ld.global.f32 %c0, [%pcos + 0];
+    ld.global.f32 %c1, [%pcos + 128];
+    ld.global.f32 %s0, [%psin + 0];
+    ld.global.f32 %s1, [%psin + 128];
+
+    setp.ge.u32 %p0, %h, %n_heads;
+
+    mad.lo.u32 %t0, %h, 128, %lane;
+    mul.wide.u32 %boff, %t0, 4;
+    add.u64 %pvec, %pqkv, %boff;
+
+    ld.global.f32 %v0, [%pvec + 0];
+    ld.global.f32 %v1, [%pvec + 128];
+    ld.global.f32 %v2, [%pvec + 256];
+    ld.global.f32 %v3, [%pvec + 384];
+
+    setp.eq.u32 %p1, %do_norm, 0;
+    @%p1 bra NO_QK_NORM;
+
+    ld.param.u64 %pnw, [q_norm_va];
+    @%p0 ld.param.u64 %pnw, [k_norm_va];
+    mul.wide.u32 %boff, %lane, 4;
+    add.u64 %pnw, %pnw, %boff;
+    ld.global.f32 %nw0, [%pnw + 0];
+    ld.global.f32 %nw1, [%pnw + 128];
+    ld.global.f32 %nw2, [%pnw + 256];
+    ld.global.f32 %nw3, [%pnw + 384];
+
+    mul.f32 %sum, %v0, %v0;
+    fma.rn.f32 %sum, %v1, %v1, %sum;
+    fma.rn.f32 %sum, %v2, %v2, %sum;
+    fma.rn.f32 %sum, %v3, %v3, %sum;
+
+    shfl.sync.bfly.b32 %tmp, %sum, 16, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+    shfl.sync.bfly.b32 %tmp, %sum, 8, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+    shfl.sync.bfly.b32 %tmp, %sum, 4, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+    shfl.sync.bfly.b32 %tmp, %sum, 2, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+    shfl.sync.bfly.b32 %tmp, %sum, 1, 0x1f, 0xffffffff;
+    add.f32 %sum, %sum, %tmp;
+
+    ld.param.f32 %eps,    [rms_eps];
+    ld.param.f32 %inv_hd, [inv_hdim];
+    fma.rn.f32 %sum, %sum, %inv_hd, %eps;
+    rsqrt.approx.ftz.f32 %rrms, %sum;
+
+    mul.f32 %v0, %v0, %rrms;
+    mul.f32 %v1, %v1, %rrms;
+    mul.f32 %v2, %v2, %rrms;
+    mul.f32 %v3, %v3, %rrms;
+    mul.f32 %v0, %v0, %nw0;
+    mul.f32 %v1, %v1, %nw1;
+    mul.f32 %v2, %v2, %nw2;
+    mul.f32 %v3, %v3, %nw3;
+
+NO_QK_NORM:
+    mul.f32 %p0f, %v0, %c0;
+    mul.f32 %p1f, %v2, %s0;
+    mul.f32 %p2f, %v0, %s0;
+    mul.f32 %p3f, %v1, %c1;
+    mul.f32 %p4f, %v3, %s1;
+    mul.f32 %p5f, %v1, %s1;
+
+    sub.f32    %o0, %p0f, %p1f;
+    fma.rn.f32 %o2, %v2, %c0, %p2f;
+    sub.f32    %o1, %p3f, %p4f;
+    fma.rn.f32 %o3, %v3, %c1, %p5f;
+
+    @%p0 bra KV_HEAD;
+    st.global.f32 [%pvec + 0],   %o0;
+    st.global.f32 [%pvec + 128], %o1;
+    st.global.f32 [%pvec + 256], %o2;
+    st.global.f32 [%pvec + 384], %o3;
+    ret;
+
+KV_HEAD:
+    sub.u32 %kh, %h, %n_heads;
+    ld.param.u32 %kv_stride,  [kv_head_stride];
+    ld.param.u32 %n_kv_heads, [n_kv_heads];
+
+    mul.lo.u32 %t0, %kh, %kv_stride;
+    mad.lo.u32 %t0, %pos, 512, %t0;
+    mad.lo.u32 %t0, %lane, 4, %t0;
+    cvt.u64.u32 %boff, %t0;
+
+    ld.param.u64 %pk, [k_cache_l_va];
+    ld.param.u64 %pv, [v_cache_l_va];
+    add.u64 %pk, %pk, %boff;
+    add.u64 %pv, %pv, %boff;
+
+    st.global.f32 [%pk + 0],   %o0;
+    st.global.f32 [%pk + 128], %o1;
+    st.global.f32 [%pk + 256], %o2;
+    st.global.f32 [%pk + 384], %o3;
+
+    mul.wide.u32 %boff, %n_kv_heads, 512;
+    add.u64 %pvec, %pvec, %boff;
+    ld.global.f32 %v0, [%pvec + 0];
+    ld.global.f32 %v1, [%pvec + 128];
+    ld.global.f32 %v2, [%pvec + 256];
+    ld.global.f32 %v3, [%pvec + 384];
+
+    st.global.f32 [%pv + 0],   %v0;
+    st.global.f32 [%pv + 128], %v1;
+    st.global.f32 [%pv + 256], %v2;
+    st.global.f32 [%pv + 384], %v3;
+    ret;
+}

@@ -21,7 +21,7 @@ OBJS := \
 	$(BUILD)/pretok.o \
 	$(BUILD)/math.o
 
-.PHONY: all clean audit test-hello test-sass test-gguf-cpu test-sampling test-q8 test-kquant test-gqa test-decode-extra
+.PHONY: all clean audit test-hello test-sass test-gguf-cpu test-sampling test-q8 test-kquant test-gqa test-decode-extra test-prefill-a
 
 all: $(BUILD)/asm-llm-gpu
 
@@ -95,7 +95,7 @@ NVDISASM ?= nvdisasm
 test-sass: | $(BUILD)
 	nasm -Werror -f bin -I. -o $(BUILD)/hello_sm61.bin test_sass_sm61.asm
 	python3 -I check_sass_sm61.py $(BUILD)/hello_sm61.bin hello_sm61.ptx --ptxas $(PTXAS) --nvdisasm $(NVDISASM)
-	@for k in copy_last_x rmsnorm_batch_outf16 swiglu_batch_f32 swiglu_batch_outf16 swiglu_vec argmax_p2 argmax_p1 rmsnorm quant_q8_1_vec rmsnorm_q8_1 matvec_q4_k_q8_1 matvec_q4_k_q8_1_4w matvec_swiglu_q4_k_q8_1 matvec_q6_k_q8_1 matvec_q6_k_q8_1_4w embed_dequant matvec_q8_0 rmsnorm_matvec_q8_0 matvec_q8_0_4w matvec_swiglu_q8_0 rmsnorm_matvec_swiglu_q8_0 fused_qk_rope_gqa fused_qk_rope_gqa_f16 fused_qk_rope_gqa_bias fused_qk_rope_gqa_bias_f16 sample_candidates embed_q4_k embed_q6_k matvec_128 swiglu_128; do \
+	@for k in copy_last_x rmsnorm_batch_outf16 swiglu_batch_f32 swiglu_batch_outf16 swiglu_vec argmax_p2 argmax_p1 rmsnorm quant_q8_1_vec rmsnorm_q8_1 matvec_q4_k_q8_1 matvec_q4_k_q8_1_4w matvec_swiglu_q4_k_q8_1 matvec_q6_k_q8_1 matvec_q6_k_q8_1_4w embed_dequant matvec_q8_0 rmsnorm_matvec_q8_0 matvec_q8_0_4w matvec_swiglu_q8_0 rmsnorm_matvec_swiglu_q8_0 fused_qk_rope_gqa fused_qk_rope_gqa_f16 fused_qk_rope_gqa_bias fused_qk_rope_gqa_bias_f16 sample_candidates embed_q4_k embed_q6_k matvec_128 swiglu_128 embed_batch embed_batch_q4_k embed_batch_q6_k qk_norm_rope_kv_batch qk_norm_rope_kv_batch_f16 qk_norm_rope_kv_batch_bias qk_norm_rope_kv_batch_bias_f16 causal_gqa_batch causal_gqa_batch_f16 causal_gqa_batch_outf16 causal_gqa_batch_f16_outf16; do \
 		printf 'bits 64\n%%include "sass_sm61.inc"\n%%include "%s_sm61.inc"\n' "$$k" > $(BUILD)/sass_$$k.asm; \
 		nasm -Werror -f bin -I. -o $(BUILD)/$${k}_sm61.bin $(BUILD)/sass_$$k.asm; \
 		$(PTXAS) -arch=sm_61 $${k}_sm61.ptx -o $(BUILD)/$${k}_sm61.cubin; \
@@ -159,3 +159,8 @@ test-decode-extra: $(BUILD)/nvrm.o | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_decode_extra_sm61.o test_decode_extra_sm61.asm
 	$(LD) $(LDFLAGS) -o $(BUILD)/test_decode_extra_sm61 $(BUILD)/nvrm.o $(BUILD)/test_decode_extra_sm61.o
 	$(BUILD)/test_decode_extra_sm61
+
+test-prefill-a: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_prefill_a_sm61.o test_prefill_a_sm61.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_prefill_a_sm61 $(BUILD)/nvrm.o $(BUILD)/test_prefill_a_sm61.o
+	$(BUILD)/test_prefill_a_sm61

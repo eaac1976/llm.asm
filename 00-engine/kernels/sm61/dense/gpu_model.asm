@@ -327,9 +327,10 @@ get_kernel_va:
 
 ; ----------------------------------------------------------------------------
 ; Internal helper: patch_qmd_kernel(rdi = qmd_ptr, rsi = prog_va, edx = grid_x,
-;                                   ecx = grid_y, r8d = dw17, r9d = dw18, r10d = dw20)
-; Dynamically patches kernel VA, prefetch, grid_x/y, shmem, block_x & regs in a
-; packed batched-prefill QMD. Preserves all regs except rax!
+;                                   ecx = grid_y, r8d = shmem_bytes,
+;                                   r9d = dw18, r10d = regs_count)
+; Dynamically patches kernel offset, grid_x/y, shmem, block_x & regs in a
+; packed batched-prefill Pascal QMDv02_01. Preserves all regs except rax!
 ; ----------------------------------------------------------------------------
 patch_qmd_kernel:
 %ifdef PROFILE_QMD
@@ -342,8 +343,6 @@ patch_qmd_kernel:
     mov     [rdi + 8*4], eax            ; QMDv02_01 DW8: 32-bit PROGRAM_OFFSET
     mov     dword [rdi + 31*4], 0       ; SASS_VERSION = 0 for Pascal V02_01
     mov     eax, r10d
-    shr     eax, 8
-    and     eax, 0x1ff
     cmp     eax, 255
     jbe     .pqk_r8
     mov     eax, 255
@@ -352,9 +351,11 @@ patch_qmd_kernel:
     mov     [rdi + 30*4], eax
     mov     [rdi + 12*4], edx
     mov     [rdi + 13*4], ecx
-    mov     [rdi + 17*4], r8d
-    mov     [rdi + 18*4], r9d
-    mov     [rdi + 20*4], r10d
+    lea     eax, [r8d + 0xff]
+    and     eax, 0x3ff00
+    mov     [rdi + 17*4], eax           ; QMDv02_01 DW17: SHARED_MEMORY_SIZE
+    mov     [rdi + 18*4], r9d           ; QMDv02_01 DW18: (block_x<<16)|0x21
+    mov     dword [rdi + 20*4], 1       ; QMDv02_01 DW20: CONSTANT_BUFFER_VALID(0)
     ret
 
 ; ----------------------------------------------------------------------------
@@ -2704,7 +2705,7 @@ gpu_model_init:
     mov     [rdx + 0x194], eax
     mov     eax, [gg_has_norm]
     mov     [rdx + 0x198], eax
-    BIAS_POINTERS 0x1c0
+    BIAS_POINTERS 0x1a0
     mov     rdi, [rsp + 168]
     sub     rdi, [rel bp_slot_base]
     mov     esi, BP_PATCH_GY_B
@@ -3539,14 +3540,14 @@ gpu_prefill_batch:
     cmp     word [r11 + bp_patch.flags], QCLASS_Q6K
     cmove   rsi, rax
     mov     edx, [rsp + 84]
-    mov     r8d, 0x32444000
-    mov     r9d, 0x00800022
+    mov     r8d, 0x4000
+    mov     r9d, (128 << 16) | QMDP_VERSION_V02_01
     lea     rax, [rel sass_kernels_start]
     sub     rsi, rax
     add     rsi, [rbx + GMOD_VRAM_CODE]
     mov     ecx, [r11 + bp_patch.m_dim]
     shr     ecx, 6
-    mov     r10d, 0x00228001
+    mov     r10d, 128
     call    patch_qmd_kernel
     jmp     .p_next
 
@@ -3576,9 +3577,9 @@ gpu_prefill_batch:
     mov     edx, [rsp + 68]             ; gx = bn_64
     mov     ecx, eax
     shr     ecx, 6                      ; gy = M / 64
-    mov     r8d, 0x34444800
-    mov     r9d, 0x01000030
-    mov     r10d, 0x00225001
+    mov     r8d, 0x4800
+    mov     r9d, (256 << 16) | QMDP_VERSION_V02_01
+    mov     r10d, 80
     call    patch_qmd_kernel
     jmp     .p_next
 .pg8_128:
@@ -3586,9 +3587,9 @@ gpu_prefill_batch:
     mov     edx, [rsp + 72]             ; gx = bn_128
     mov     ecx, eax
     shr     ecx, 6                      ; gy = M / 64
-    mov     r8d, 0x34447800
-    mov     r9d, 0x01000030
-    mov     r10d, 0x00228001
+    mov     r8d, 0x7800
+    mov     r9d, (256 << 16) | QMDP_VERSION_V02_01
+    mov     r10d, 128
     call    patch_qmd_kernel
     jmp     .p_next
 .pg8_16:
@@ -3596,55 +3597,31 @@ gpu_prefill_batch:
     mov     edx, eax
     shr     edx, 4                      ; gx = M / 16
     mov     ecx, [rsp + 76]             ; gy = gy_16
-    mov     r8d, 0x34442400
-    mov     r9d, 0x00800030
-    mov     r10d, 0x00224001
+    mov     r8d, 0x2400
+    mov     r9d, (128 << 16) | QMDP_VERSION_V02_01
+    mov     r10d, 64
     call    patch_qmd_kernel
     jmp     .p_next
 
 .p_gqa_q8:
-    mov     rdx, [rsp + 56]
-    cmp     rdx, 32
-    ja      .pgqa_q8_hmma
+    ; Pascal SM61 has no HMMA Tensor Cores: always use scalar SMEM-tiled GQA
     mov     rsi, [rsp + 24]             ; va_gqa_q8_fp32
     mov     edx, [rsp + 100]            ; gx_gqa
     mov     ecx, [rsp + 80]             ; gy_gqa
-    mov     r8d, 0x34444000
-    mov     r9d, 0x01000030
-    mov     r10d, 0x00224001
-    call    patch_qmd_kernel
-    jmp     .p_next
-.pgqa_q8_hmma:
-    mov     rsi, [rsp + 32]             ; va_gqa_q8_hmma
-    mov     edx, [rsp + 100]
-    mov     ecx, [rsp + 76]             ; gy_16
-    mov     r8d, 0x34444000
-    mov     r9d, 0x00400030
-    mov     r10d, 0x00228001
+    mov     r8d, 0x4000
+    mov     r9d, (256 << 16) | QMDP_VERSION_V02_01
+    mov     r10d, 64
     call    patch_qmd_kernel
     jmp     .p_next
 
 .p_gqa_f16:
-    cmp     dword [rel kv_fp16], 0
-    je      .pgqa_f16_scalar
-    cmp     dword [rel gqa_pair], 2
-    je      .pgqa_f16_hmma
-.pgqa_f16_scalar:
-    mov     rsi, [rsp + 40]
+    ; Pascal SM61 has no HMMA Tensor Cores: always use scalar SMEM-tiled GQA
+    mov     rsi, [rsp + 40]             ; va_gqa_f16_fp32
     mov     edx, [rsp + 100]
     mov     ecx, [rsp + 80]
-    mov     r8d, 0x32444000
-    mov     r9d, 0x01000022
-    mov     r10d, 0x00224001
-    call    patch_qmd_kernel
-    jmp     .p_next
-.pgqa_f16_hmma:
-    mov     rsi, [rsp + 48]
-    mov     edx, [rsp + 100]
-    mov     ecx, [rsp + 76]
-    mov     r8d, 0x32444000
-    mov     r9d, 0x00400022
-    mov     r10d, 0x00228001
+    mov     r8d, 0x4000
+    mov     r9d, (256 << 16) | QMDP_VERSION_V02_01
+    mov     r10d, 64
     call    patch_qmd_kernel
 
 .p_next:

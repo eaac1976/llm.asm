@@ -1,7 +1,7 @@
 ; ============================================================================
 ; kernels_sm61.asm - Pascal SM61 (GP10x / Quadro P2000) SASS Kernel Pack
 ;
-; Contains all 30 real SM61 kernels verified byte-for-byte vs CUDA ptxas
+; Contains all 41 real SM61 kernels verified byte-for-byte vs CUDA ptxas
 ; (`make test-sass`) and smoke-tested on Quadro P2000 hardware:
 ;   - Decode (25): embed_dequant, embed_q4_k, embed_q6_k, rmsnorm,
 ;     rmsnorm_q8_1, quant_q8_1_vec, matvec_q8_0, matvec_q8_0_4w,
@@ -12,6 +12,9 @@
 ;     argmax_p2, sample_candidates
 ;   - Shared utility / batch (4): copy_last_x, rmsnorm_batch_outf16,
 ;     swiglu_batch_f32, swiglu_batch_outf16
+;   - Prefill Fase A (11): embed_batch{,_q4_k,_q6_k},
+;     qk_norm_rope_kv_batch{,_f16,_bias,_bias_f16},
+;     causal_gqa_batch{,_f16,_outf16,_f16_outf16}
 ;
 ; Prefill / Tensor Core / SM86-compat symbols not yet ported to Pascal SM61
 ; are exported as explicit EXIT-only stubs so single-token decode links cleanly.
@@ -71,6 +74,19 @@ SM61_KERNEL embed_q6_k
 SM61_KERNEL matvec_128
 SM61_KERNEL swiglu_128
 
+; --- Prefill Fase A kernels (11 byte-exact vs ptxas, 0 c[0x2]) ---
+SM61_KERNEL embed_batch
+SM61_KERNEL embed_batch_q4_k
+SM61_KERNEL embed_batch_q6_k
+SM61_KERNEL qk_norm_rope_kv_batch
+SM61_KERNEL qk_norm_rope_kv_batch_f16
+SM61_KERNEL qk_norm_rope_kv_batch_bias
+SM61_KERNEL qk_norm_rope_kv_batch_bias_f16
+SM61_KERNEL causal_gqa_batch
+SM61_KERNEL causal_gqa_batch_f16
+SM61_KERNEL causal_gqa_batch_outf16
+SM61_KERNEL causal_gqa_batch_f16_outf16
+
 ; --- Unported prefill / SM86-compat EXIT-only stubs ---
 align 256
 sm61_exit_stub:
@@ -88,9 +104,6 @@ global k_%1
 k_%1 equ sm61_exit_stub
 %endmacro
 
-SM61_STUB embed_batch
-SM61_STUB embed_batch_q4_k
-SM61_STUB embed_batch_q6_k
 SM61_STUB rmsnorm_quant_q8_batch
 SM61_STUB quant_q8_batch
 SM61_STUB swiglu_quant_q8_batch
@@ -102,14 +115,6 @@ SM61_STUB gemm_q4_k_hmma_sm86
 SM61_STUB gemm_q6_k_hmma_sm86
 SM61_STUB gemm_q4_k_hmma_64x128
 SM61_STUB gemm_q6_k_hmma_64x128
-SM61_STUB qk_norm_rope_kv_batch
-SM61_STUB qk_norm_rope_kv_batch_f16
-SM61_STUB qk_norm_rope_kv_batch_bias
-SM61_STUB qk_norm_rope_kv_batch_bias_f16
-SM61_STUB causal_gqa_batch
-SM61_STUB causal_gqa_batch_f16
-SM61_STUB causal_gqa_batch_outf16
-SM61_STUB causal_gqa_batch_f16_outf16
 SM61_STUB causal_gqa_hmma_batch
 SM61_STUB causal_gqa_hmma_batch_f16
 SM61_STUB causal_gqa_hmma_batch_outf16

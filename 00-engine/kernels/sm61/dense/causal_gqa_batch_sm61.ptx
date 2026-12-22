@@ -1,0 +1,285 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_causal_gqa_batch(
+    .param .u64 out_va,
+    .param .u64 px_sc_va,
+    .param .u64 pqkv_va,
+    .param .u64 k_cache_l_va,
+    .param .u64 v_cache_l_va,
+    .param .u64 state_va,
+    .param .u32 qkv_dim,
+    .param .u32 q_dim,
+    .param .u32 kv_head_stride,
+    .param .u32 gqa_recip,
+    .param .f32 att_scale,
+    .param .u32 gqa_pair
+)
+{
+    .shared .align 16 .b8 smem[16384];
+
+    .reg .pred  %p_valid, %p_gp1, %p_sub, %p_ld, %p_loop, %p_first, %p_skip;
+    .reg .u32   %tidx, %bx, %by, %lane, %warp, %sub_h, %b_loc;
+    .reg .u32   %batch_B, %start_pos, %q_h, %kv_h, %b, %q_pos, %max_kv;
+    .reg .u32   %qkv_dim, %q_dim, %kv_stride, %gqa_rec, %gqa_p;
+    .reg .u32   %t0, %t1, %t_base, %t_abs, %t_end, %t_loc;
+    .reg .u32   %sm_base, %sm_k, %sm_v, %sm_lk, %sm_lv;
+    .reg .f32   %q<4>, %lk<4>, %lv<4>, %k<4>, %v<4>, %o<4>;
+    .reg .f32   %att_sc, %dot, %dtmp, %s, %m, %m_new, %l, %alpha, %p_val, %diff, %inv_l;
+    .reg .u64   %pstate, %pqkv, %pk_base, %pv_base, %pk_ld, %pv_ld, %pout, %boff;
+
+    .reg .f32   %amax, %atmp, %sc, %inv_sc;
+    .reg .s32   %qi<4>;
+    .reg .u32   %pk0, %pk1, %pk2, %pk3, %pck;
+    .reg .pred  %p_gt, %p_sc;
+    .reg .u64   %psc;
+
+    mov.u32 %tidx, %tid.x;
+    mov.u32 %bx,   %ctaid.x;
+    mov.u32 %by,   %ctaid.y;
+    mov.u32 %lane, %laneid;
+    shr.u32 %warp, %tidx, 5;
+    shr.u32 %sub_h, %warp, 2;
+    and.b32 %b_loc, %warp, 3;
+
+    ld.param.u64 %pstate, [state_va];
+    ld.global.u32 %batch_B,   [%pstate + 16];
+    ld.global.u32 %start_pos, [%pstate + 20];
+
+    ld.param.u32 %gqa_p,   [gqa_pair];
+    ld.param.u32 %gqa_rec, [gqa_recip];
+    mad.lo.u32 %q_h, %bx, 2, %sub_h;
+    setp.eq.u32 %p_gp1, %gqa_p, 1;
+    selp.u32 %q_h, %bx, %q_h, %p_gp1;
+
+    mul.lo.u32 %t0, %bx, %gqa_p;
+    mul.lo.u32 %t0, %t0, %gqa_rec;
+    shr.u32 %kv_h, %t0, 16;
+
+    mad.lo.u32 %b, %by, 4, %b_loc;
+    setp.lt.u32 %p_valid, %b, %batch_B;
+    setp.eq.u32 %p_sub, %sub_h, 0;
+    @%p_gp1 and.pred %p_valid, %p_valid, %p_sub;
+
+    add.u32 %q_pos, %start_pos, %b;
+
+    // max_kv = start_pos + min(by*4 + 3, batch_B - 1)
+    mad.lo.u32 %t0, %by, 4, 3;
+    sub.u32 %t1, %batch_B, 1;
+    min.u32 %t0, %t0, %t1;
+    add.u32 %max_kv, %start_pos, %t0;
+
+    // Load Q[b, q_h, lane*4..+3] if valid
+    mov.f32 %q0, 0f00000000;
+    mov.f32 %q1, 0f00000000;
+    mov.f32 %q2, 0f00000000;
+    mov.f32 %q3, 0f00000000;
+    @!%p_valid bra NO_LOAD_Q;
+    ld.param.u64 %pqkv,    [pqkv_va];
+    ld.param.u32 %qkv_dim, [qkv_dim];
+    mul.lo.u32 %t0, %b, %qkv_dim;
+    mad.lo.u32 %t0, %q_h, 128, %t0;
+    mad.lo.u32 %t0, %lane, 4, %t0;
+    mul.wide.u32 %boff, %t0, 4;
+    add.u64 %pqkv, %pqkv, %boff;
+    ld.global.v4.f32 {%q0, %q1, %q2, %q3}, [%pqkv];
+NO_LOAD_Q:
+
+    ld.param.u64 %pk_base,   [k_cache_l_va];
+    ld.param.u64 %pv_base,   [v_cache_l_va];
+    ld.param.u32 %kv_stride, [kv_head_stride];
+    ld.param.f32 %att_sc,    [att_scale];
+    mul.wide.u32 %boff, %kv_h, %kv_stride;
+    add.u64 %pk_base, %pk_base, %boff;
+    add.u64 %pv_base, %pv_base, %boff;
+    mad.lo.u32 %t0, %lane, 16, 0;
+    cvt.u64.u32 %boff, %t0;
+    add.u64 %pk_base, %pk_base, %boff;
+    add.u64 %pv_base, %pv_base, %boff;
+
+    mov.u32 %sm_base, smem;
+    mad.lo.u32 %sm_k, %warp, 512, %sm_base;
+    mad.lo.u32 %sm_k, %lane, 16, %sm_k;
+    add.u32 %sm_v, %sm_k, 8192;
+
+    mov.f32 %m,  0fFF800000;
+    mov.f32 %l,  0f00000000;
+    mov.f32 %o0, 0f00000000;
+    mov.f32 %o1, 0f00000000;
+    mov.f32 %o2, 0f00000000;
+    mov.f32 %o3, 0f00000000;
+
+    mov.u32 %t_base, 0;
+TILE_LOOP:
+    // Cooperative load 16 KV tokens: slot = warp and slot = warp + 8
+    add.u32 %t_abs, %t_base, %warp;
+    setp.le.u32 %p_ld, %t_abs, %max_kv;
+    @!%p_ld bra SKIP_LD0;
+    mul.wide.u32 %boff, %t_abs, 512;
+    add.u64 %pk_ld, %pk_base, %boff;
+    add.u64 %pv_ld, %pv_base, %boff;
+    ld.global.v4.f32 {%lk0, %lk1, %lk2, %lk3}, [%pk_ld];
+    ld.global.v4.f32 {%lv0, %lv1, %lv2, %lv3}, [%pv_ld];
+    st.shared.v4.f32 [%sm_k], {%lk0, %lk1, %lk2, %lk3};
+    st.shared.v4.f32 [%sm_v], {%lv0, %lv1, %lv2, %lv3};
+SKIP_LD0:
+
+    add.u32 %t_abs, %t_abs, 8;
+    setp.le.u32 %p_ld, %t_abs, %max_kv;
+    @!%p_ld bra SKIP_LD1;
+    mul.wide.u32 %boff, %t_abs, 512;
+    add.u64 %pk_ld, %pk_base, %boff;
+    add.u64 %pv_ld, %pv_base, %boff;
+    ld.global.v4.f32 {%lk0, %lk1, %lk2, %lk3}, [%pk_ld];
+    ld.global.v4.f32 {%lv0, %lv1, %lv2, %lv3}, [%pv_ld];
+    st.shared.v4.f32 [%sm_k + 4096], {%lk0, %lk1, %lk2, %lk3};
+    st.shared.v4.f32 [%sm_v + 4096], {%lv0, %lv1, %lv2, %lv3};
+SKIP_LD1:
+
+    bar.sync 0;
+
+    // Each valid warp attends to t_loc in [0, min(16, q_pos - t_base + 1))
+    @!%p_valid bra TILE_SYNC;
+    setp.gt.u32 %p_skip, %t_base, %q_pos;
+    @%p_skip bra TILE_SYNC;
+
+    sub.u32 %t_end, %q_pos, %t_base;
+    add.u32 %t_end, %t_end, 1;
+    min.u32 %t_end, %t_end, 16;
+
+    mad.lo.u32 %sm_lk, %lane, 16, %sm_base;
+    add.u32 %sm_lv, %sm_lk, 8192;
+    mov.u32 %t_loc, 0;
+INNER_LOOP:
+    ld.shared.v4.f32 {%k0, %k1, %k2, %k3}, [%sm_lk];
+    mul.f32 %dot, %q0, %k0;
+    fma.rn.f32 %dot, %q1, %k1, %dot;
+    fma.rn.f32 %dot, %q2, %k2, %dot;
+    fma.rn.f32 %dot, %q3, %k3, %dot;
+
+    shfl.sync.bfly.b32 %dtmp, %dot, 16, 0x1f, 0xffffffff;
+    add.f32 %dot, %dot, %dtmp;
+    shfl.sync.bfly.b32 %dtmp, %dot, 8, 0x1f, 0xffffffff;
+    add.f32 %dot, %dot, %dtmp;
+    shfl.sync.bfly.b32 %dtmp, %dot, 4, 0x1f, 0xffffffff;
+    add.f32 %dot, %dot, %dtmp;
+    shfl.sync.bfly.b32 %dtmp, %dot, 2, 0x1f, 0xffffffff;
+    add.f32 %dot, %dot, %dtmp;
+    shfl.sync.bfly.b32 %dtmp, %dot, 1, 0x1f, 0xffffffff;
+    add.f32 %dot, %dot, %dtmp;
+
+    mul.f32 %s, %dot, %att_sc;
+    max.f32 %m_new, %m, %s;
+    sub.f32 %diff, %m, %m_new;
+    mul.f32 %diff, %diff, 0f3FB8AA3B;
+    ex2.approx.ftz.f32 %alpha, %diff;
+    setp.eq.f32 %p_first, %m, 0fFF800000;
+    selp.f32 %alpha, 0f00000000, %alpha, %p_first;
+
+    sub.f32 %diff, %s, %m_new;
+    mul.f32 %diff, %diff, 0f3FB8AA3B;
+    ex2.approx.ftz.f32 %p_val, %diff;
+
+    fma.rn.f32 %l, %l, %alpha, %p_val;
+    ld.shared.v4.f32 {%v0, %v1, %v2, %v3}, [%sm_lv];
+    mul.f32 %o0, %o0, %alpha;
+    mul.f32 %o1, %o1, %alpha;
+    mul.f32 %o2, %o2, %alpha;
+    mul.f32 %o3, %o3, %alpha;
+    fma.rn.f32 %o0, %p_val, %v0, %o0;
+    fma.rn.f32 %o1, %p_val, %v1, %o1;
+    fma.rn.f32 %o2, %p_val, %v2, %o2;
+    fma.rn.f32 %o3, %p_val, %v3, %o3;
+    mov.f32 %m, %m_new;
+
+    add.u32 %sm_lk, %sm_lk, 512;
+    add.u32 %sm_lv, %sm_lv, 512;
+    add.u32 %t_loc, %t_loc, 1;
+    setp.lt.u32 %p_loop, %t_loc, %t_end;
+    @%p_loop bra INNER_LOOP;
+
+TILE_SYNC:
+    bar.sync 0;
+    add.u32 %t_base, %t_base, 16;
+    setp.le.u32 %p_loop, %t_base, %max_kv;
+    @%p_loop bra TILE_LOOP;
+
+    @!%p_valid bra DONE;
+    rcp.approx.ftz.f32 %inv_l, %l;
+    mul.f32 %o0, %o0, %inv_l;
+    mul.f32 %o1, %o1, %inv_l;
+    mul.f32 %o2, %o2, %inv_l;
+    mul.f32 %o3, %o3, %inv_l;
+
+    abs.f32 %amax, %o0;
+    abs.f32 %atmp, %o1;
+    max.f32 %amax, %amax, %atmp;
+    abs.f32 %atmp, %o2;
+    max.f32 %amax, %amax, %atmp;
+    abs.f32 %atmp, %o3;
+    max.f32 %amax, %amax, %atmp;
+    shfl.sync.bfly.b32 %atmp, %amax, 4, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %atmp;
+    shfl.sync.bfly.b32 %atmp, %amax, 2, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %atmp;
+    shfl.sync.bfly.b32 %atmp, %amax, 1, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %atmp;
+
+    mul.f32 %sc, %amax, 0f3C010204;
+    rcp.approx.ftz.f32 %inv_sc, %amax;
+    setp.gt.f32 %p_gt, %amax, 0f00000000;
+    selp.f32 %inv_sc, %inv_sc, 0f00000000, %p_gt;
+    mul.f32 %inv_sc, %inv_sc, 0f42FE0000;
+
+    mul.f32 %o0, %o0, %inv_sc;
+    mul.f32 %o1, %o1, %inv_sc;
+    mul.f32 %o2, %o2, %inv_sc;
+    mul.f32 %o3, %o3, %inv_sc;
+    cvt.rni.s32.f32 %qi0, %o0;
+    cvt.rni.s32.f32 %qi1, %o1;
+    cvt.rni.s32.f32 %qi2, %o2;
+    cvt.rni.s32.f32 %qi3, %o3;
+    min.s32 %qi0, %qi0, 127;
+    min.s32 %qi1, %qi1, 127;
+    min.s32 %qi2, %qi2, 127;
+    min.s32 %qi3, %qi3, 127;
+    max.s32 %qi0, %qi0, -127;
+    max.s32 %qi1, %qi1, -127;
+    max.s32 %qi2, %qi2, -127;
+    max.s32 %qi3, %qi3, -127;
+    and.b32 %pk0, %qi0, 0xff;
+    and.b32 %pk1, %qi1, 0xff;
+    and.b32 %pk2, %qi2, 0xff;
+    and.b32 %pk3, %qi3, 0xff;
+    shl.b32 %pk1, %pk1, 8;
+    shl.b32 %pk2, %pk2, 16;
+    shl.b32 %pk3, %pk3, 24;
+    or.b32 %pck, %pk0, %pk1;
+    or.b32 %pck, %pck, %pk2;
+    or.b32 %pck, %pck, %pk3;
+
+    ld.param.u64 %pout, [out_va];
+    ld.param.u64 %psc,  [px_sc_va];
+    ld.param.u32 %q_dim, [q_dim];
+    mad.lo.u32 %t0, %q_h, 128, 0;
+    mad.lo.u32 %t0, %lane, 4, %t0;
+    mad.lo.u32 %t0, %b, %q_dim, %t0;
+    cvt.u64.u32 %boff, %t0;
+    add.u64 %pout, %pout, %boff;
+    st.global.u32 [%pout], %pck;
+
+    and.b32 %t1, %lane, 7;
+    setp.eq.u32 %p_sc, %t1, 0;
+    @!%p_sc bra DONE;
+    shr.u32 %t0, %q_dim, 5;
+    mul.lo.u32 %t0, %b, %t0;
+    mad.lo.u32 %t0, %q_h, 4, %t0;
+    shr.u32 %t1, %lane, 3;
+    add.u32 %t0, %t0, %t1;
+    mul.wide.u32 %boff, %t0, 4;
+    add.u64 %psc, %psc, %boff;
+    st.global.f32 [%psc], %sc;
+DONE:
+    ret;
+}
