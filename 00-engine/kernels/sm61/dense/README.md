@@ -11,6 +11,10 @@ now working on Pascal hardware.
   - `Qwen3-0.6B-Q4_K_M.gguf` (`--kv-fp32`, greedy): `"2 + 2 = 4."` — prefill `145.07 tok/s`, decode **`94.25 tok/s`**
   - `Qwen3-0.6B-Q4_K_M.gguf` (`--kv-fp16`, `--temp 0.6 --top-k 20`): coherent 36-token answer — decode **`104.67 tok/s`**
   - `Qwen3-0.6B-Q8_0.gguf` (`--kv-fp16`, greedy): `"2 + 2 = 4."` — prefill `142.45 tok/s`, decode **`97.66 tok/s`**
+  - `Qwen3-4B-Q4_K_M.gguf` (`2.32 GiB`, `--max-seq 1024`, `311-QMD` graph):
+    - `--kv-fp16`, greedy: `"2 + 2 equals 4."` — prefill `21.17 tok/s`, decode **`16.70 tok/s`**
+    - `--kv-fp16`, `--temp 0.6 --top-k 20`: coherent 37-token answer — prefill `21.14 tok/s`, decode **`18.50 tok/s`**
+    - `--kv-fp32`, greedy: `"2 + 2 equals 4."` — prefill `21.13 tok/s`, decode **`16.61 tok/s`**
 - `make test-sass`: **30/30** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** after converting `rcp.approx.f32`/`rsqrt.approx.f32` to `.ftz`).
 - `nvdisasm -b SM61` decodes the full `kernels_sm61.o` pack cleanly.
 - Hardware smoke tests pass with zero Xids: `test-hello`, `test-copy-last-x`, `test-rmsnorm`, `test-swiglu`, `test-swiglu-f16`, `test-argmax`, `test-tier1`, `test-tier2`, `test-q8`, `test-kquant`, `test-gqa`, `test-decode-extra`.
