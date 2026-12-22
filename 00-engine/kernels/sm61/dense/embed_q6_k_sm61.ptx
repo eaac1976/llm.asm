@@ -1,0 +1,115 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_embed_q6_k(
+    .param .u64 emb_va,
+    .param .u64 out_x_va,
+    .param .u64 state_va,
+    .param .u32 dim,
+    .param .u32 row_stride,
+    .param .u64 vstate_va
+)
+{
+    .reg .pred  %p<3>;
+    .reg .u32   %tidx, %bx, %idx, %dim, %rstride, %tok, %vpos, %nblks;
+    .reg .u32   %h, %qgrp, %l, %sub16, %t1, %ql, %qh;
+    .reg .s32   %sc, %wv;
+    .reg .u16   %du16;
+    .reg .f16   %dh;
+    .reg .f32   %wf, %sf, %df;
+    .reg .u64   %ebase, %obase, %sbase, %vbase, %boff, %prow, %pblk, %pql, %pqh, %psc, %pd, %po;
+
+    ld.param.u64 %ebase,   [emb_va];
+    ld.param.u64 %obase,   [out_x_va];
+    ld.param.u64 %sbase,   [state_va];
+    ld.param.u32 %dim,     [dim];
+    ld.param.u32 %rstride, [row_stride];
+    ld.param.u64 %vbase,   [vstate_va];
+
+    mov.u32 %tidx, %tid.x;
+    mov.u32 %bx,   %ctaid.x;
+    mad.lo.u32 %idx, %bx, 256, %tidx;
+    setp.ge.u32 %p0, %idx, %dim;
+    @%p0 bra EXIT;
+
+    setp.ne.u32 %p1, %idx, 0;
+    @%p1 bra NO_VPOS;
+    setp.eq.u64 %p1, %vbase, 0;
+    @%p1 bra NO_VPOS;
+    ld.global.u32 %vpos, [%sbase + 4];
+    st.global.u32 [%vbase + 4], %vpos;
+NO_VPOS:
+
+    ld.global.u32 %tok, [%sbase + 0];
+    mul.wide.u32 %boff, %tok, %rstride;
+    add.u64 %prow, %ebase, %boff;
+
+    // SoA Q6_K (KERNELS_Q4K_EMBEDDED):
+    //   ql/qh interleaved 192B/superblock
+    //   sc plane at row + nblks*192 + bx*16 + (tid>>4)
+    //   d  plane at row + nblks*208 + bx*2
+    shr.u32 %nblks, %dim, 8;
+    mad.lo.u32 %t1, %nblks, 192, 0;
+    mad.lo.u32 %t1, %bx, 16, %t1;
+    shr.u32 %sub16, %tidx, 4;
+    add.u32 %t1, %t1, %sub16;
+    cvt.u64.u32 %boff, %t1;
+    add.u64 %psc, %prow, %boff;
+
+    mad.lo.u32 %t1, %nblks, 208, 0;
+    mad.lo.u32 %t1, %bx, 2, %t1;
+    cvt.u64.u32 %boff, %t1;
+    add.u64 %pd, %prow, %boff;
+
+    mul.wide.u32 %boff, %bx, 192;
+    add.u64 %pblk, %prow, %boff;
+
+    shr.u32 %h, %tidx, 7;
+    shr.u32 %qgrp, %tidx, 5;
+    and.b32 %qgrp, %qgrp, 3;
+    and.b32 %l, %tidx, 31;
+    and.b32 %t1, %qgrp, 1;
+    setp.ne.u32 %p1, %t1, 0;
+    and.b32 %t1, %qgrp, 2;
+    setp.ne.u32 %p2, %t1, 0;
+
+    mad.lo.u32 %t1, %h, 64, %l;
+    mad.lo.u32 %t1, %qgrp, 0, %t1;
+    @%p1 add.u32 %t1, %t1, 32;
+    cvt.u64.u32 %boff, %t1;
+    add.u64 %pql, %pblk, %boff;
+
+    mad.lo.u32 %t1, %h, 32, %l;
+    add.u32 %t1, %t1, 128;
+    cvt.u64.u32 %boff, %t1;
+    add.u64 %pqh, %pblk, %boff;
+
+    ld.global.u8  %ql,   [%pql];
+    ld.global.u8  %qh,   [%pqh];
+    ld.global.s8  %sc,   [%psc];
+    ld.global.u16 %du16, [%pd];
+
+    @%p2 shr.u32 %ql, %ql, 4;
+    and.b32 %ql, %ql, 0x0f;
+    @%p2 shr.u32 %qh, %qh, 4;
+    @%p1 shr.u32 %qh, %qh, 2;
+    and.b32 %qh, %qh, 3;
+    shl.b32 %qh, %qh, 4;
+    or.b32  %ql, %ql, %qh;
+    add.s32 %wv, %ql, -32;
+
+    cvt.rn.f32.s32 %wf, %wv;
+    cvt.rn.f32.s32 %sf, %sc;
+    mov.b16 %dh, %du16;
+    cvt.f32.f16 %df, %dh;
+
+    mul.f32 %sf, %sf, %df;
+    mul.f32 %wf, %wf, %sf;
+
+    mul.wide.u32 %boff, %idx, 4;
+    add.u64 %po, %obase, %boff;
+    st.global.f32 [%po], %wf;
+EXIT:
+    ret;
+}

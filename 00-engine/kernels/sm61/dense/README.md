@@ -1,22 +1,29 @@
 # Pascal `SM61` (`GP10x` / Quadro P2000) bring-up
 
 This directory starts as a copy of the [Volta SM70 engine](../../sm70/dense/README.md).
-Only the driver layer and the smoke test have been ported to Pascal so far.
+The driver layer, all **30 single-token decode/utility SM61 kernels**, `QMDv02_01`
+launch wiring in `gpu_model.asm`, and the Linux-static `asm-llm-gpu` binary are
+now working on Pascal hardware.
 
-**Status on a Quadro P2000 (GP107, driver 580.196.07):** `make test-hello` passes.
-It initializes the GPU, launches two hand-assembled SM61 kernels chained by a
-`DEPENDENT_QMD`, and reads the results back through the copy engine.
+**Status on a Quadro P2000 (4 GiB, SM61, driver 580.196.07):**
+- `make test-sass`: **30/30** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`).
+- `nvdisasm -b SM61` decodes the full `89,856`-byte `kernels_sm61.o` pack cleanly.
+- Hardware smoke tests pass with zero Xids: `test-hello`, `test-copy-last-x`, `test-rmsnorm`, `test-swiglu`, `test-swiglu-f16`, `test-argmax`, `test-tier1`, `test-tier2`, `test-q8`, `test-kquant`, `test-gqa`, `test-decode-extra`.
+- `build/asm-llm-gpu` (`161 KiB` static zero-libc ELF, `GNU_STACK RW`, no `INTERP`) runs end-to-end `--pp-serial` decode (FP16 KV, FP32 KV, greedy, and `--temp 0.8 --top-k 40` sampled) on a synthetic 2-layer `qwen3-0.6b` GGUF (`tools/trace/synth_gguf.py`) with zero Xids.
 
 | Piece | Pascal state |
 | --- | --- |
 | `nvrm.asm` init | `PASCAL_CHANNEL_GPFIFO_A (0xC06F)`, `PASCAL_COMPUTE_B (0xC1C0)`, `PASCAL_DMA_COPY_B (0xC1B5)`, SYNC context share, host `SEMAPHOREA..D` releases, per-channel USERD offsets, 32-bit memory windows, throttled and non-throttled local memory |
-| `gpu_fill_qmd_base` | `QMDv02_01`: 32-bit `PROGRAM_OFFSET` from `gpu_set_program_region`, parameters at `c[0x0][0x140]` |
-| `sass_sm61.inc`, `hello_sm61.inc` | The instruction forms of the two test kernels, transcribed from CUDA 12.4 `ptxas -arch=sm_61` |
-| `gpu_model.asm`, `kernels_*_sm70.asm`, `q4k/` | Still Volta: SM70 SASS and the `QMDv02_02` fields; not run on Pascal |
+| `gpu_fill_qmd_base` | `QMDv02_01`: 32-bit `PROGRAM_OFFSET` from `gpu_set_program_region`, parameters at `c[0x0][0x140]`, `QMDP_DW4_DEP_LINK` chaining |
+| `kernels_sm61.asm` | 30 real SM61 kernels (full single-token decode + shared utility kernels) verified vs `ptxas` and on P2000; 26 unported prefill/HMMA/IMMA symbols exported as explicit `EXIT`-only stubs |
+| `gpu_model.asm` | Migrated to `QMDv02_01`, `c[0x0][0x140]`, Pascal `SEMAPHOREA..D` host release, `gpu_set_program_region` called before baking QMD slots, fixed `k_rmsnorm_matvec_q8_0` (`0x168/0x170/0x174`) and `BIAS_POINTERS` (`0x1b8`) |
+| `targets/nvidia-gp10x.mk` | Linux-static target manifest (`UNPORTED_BINS := qwen35 multi-arch asm-llm-gpu-os`, `SASS_OBJECTS := kernels/sm61/dense/build/kernels_sm61.o`) |
+| Remaining | Real GGUF model verification (the P2000 has 4 GiB VRAM), SM61 batch prefill kernels (currently `EXIT`-only stubs; use `--pp-serial`), banner text cleanup (`Tesla V100` / `SM70` labels in `main.asm`), and optional `tools/sass-toolchain --arch SM61` support for `make verify-sass` |
 
 ```sh
-make test-sass    # NASM kernels == ptxas bytes, and nvdisasm -b SM61 decodes them (needs CUDA 12.x)
-make test-hello   # needs the GPU
+make test-sass          # all 30 SM61 kernels == ptxas bytes, and nvdisasm -b SM61 decodes them (needs CUDA 12.x)
+make                    # builds static zero-libc build/asm-llm-gpu with kernels_sm61.o
+make test-hello test-q8 test-kquant test-gqa test-decode-extra   # hardware smoke tests on P2000
 ```
 
 The rest of this README describes the Volta engine this directory was copied from.

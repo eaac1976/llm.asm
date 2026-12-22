@@ -521,11 +521,11 @@ bake_packed_chain:
     mov     rax, rdi                    ; child_va
     shr     rax, 8
     mov     [rdi - QMD_SIZE + QMD_DEP0_PTR_OFF], eax
-    and     dword [rdi - QMD_SIZE + QMD_DEP0_CTRL_OFF], ~QMD_DW4_DEP_LINK
-    or      dword [rdi - QMD_SIZE + QMD_DEP0_CTRL_OFF], QMD_DW4_DEP_LINK
+    and     dword [rdi - QMD_SIZE + QMD_DEP0_CTRL_OFF], ~QMDP_DW4_DEP_LINK
+    or      dword [rdi - QMD_SIZE + QMD_DEP0_CTRL_OFF], QMDP_DW4_DEP_LINK
     jmp     .lp
 .tail:
-    and     dword [rdi - QMD_SIZE + QMD_DEP0_CTRL_OFF], ~QMD_DW4_DEP_LINK
+    and     dword [rdi - QMD_SIZE + QMD_DEP0_CTRL_OFF], ~QMDP_DW4_DEP_LINK
     or      dword [rdi - QMD_SIZE + QMD_DEP0_CTRL_OFF], QMD_DW4_REL0_EN
     mov     [rdi - QMD_SIZE + QMD_REL0_ADDR_LO_OFF], r8d
     mov     rax, r8
@@ -1428,6 +1428,13 @@ gpu_model_init:
     call    dma_upload_cpu_to_vram
     test    rax, rax
     js      .err_wait
+
+    ; Pascal QMDv02_01: set program region base BEFORE baking any QMD slots
+    ; so gpu_fill_qmd_base computes 32-bit PROGRAM_OFFSET = prog_va - GMOD_VRAM_CODE.
+    mov     rdi, [rbp + GMOD_VRAM_CODE]
+    call    gpu_set_program_region
+    test    rax, rax
+    js      .err_prog_reg
     mov     rax, [rbp + GMOD_VRAM_WEIGHTS]
     jmp     .weights_ptrs_done
 
@@ -1478,6 +1485,13 @@ gpu_model_init:
     call    dma_upload_cpu_to_vram
     test    rax, rax
     js      .err_wait
+
+    ; Pascal QMDv02_01: set program region base BEFORE baking any QMD slots
+    ; so gpu_fill_qmd_base computes 32-bit PROGRAM_OFFSET = prog_va - GMOD_VRAM_CODE.
+    mov     rdi, [rbp + GMOD_VRAM_CODE]
+    call    gpu_set_program_region
+    test    rax, rax
+    js      .err_prog_reg
 
     ; 7. Precompute exact FP64->FP32 RoPE cos/sin tables [max_seq, head_dim/2] & upload to VRAM!
     mov     rdi, [rbx + CTX_BUF_INV_FREQ]
@@ -1996,11 +2010,11 @@ gpu_model_init:
     mov     eax, [rel li_str_q]
     mov     [rdx + 0x160], eax
     mov     rax, [rel li_in_norm]
-    mov     [rdx + 0x170], rax
+    mov     [rdx + 0x168], rax
     mov     eax, [rbx + CTX_RMS_EPS]
-    mov     [rdx + 0x178], eax
+    mov     [rdx + 0x170], eax
     mov     eax, [rbp + GMOD_INV_DIM]
-    mov     [rdx + 0x17c], eax
+    mov     [rdx + 0x174], eax
     inc     qword [rsp + 168]
     jmp     .dec_qkv_done
 
@@ -2183,7 +2197,7 @@ gpu_model_init:
     %endrep
 %%done:
 %endmacro
-    BIAS_POINTERS 0x1d8
+    BIAS_POINTERS 0x1b8
     ; Fused 8-lane sub-warp Q8_1 quantization inside k_fused_qk_rope_gqa (eliminates 36 QMDs)
     mov     qword [rdx + 0x1d0], 0
     mov     qword [rdx + 0x1d8], 0
@@ -3045,12 +3059,6 @@ gpu_model_init:
     sub     eax,[bp_slot_base]
     mov     [rbp + GMOD_NUM_QMDS_BPL], eax
 
-    ; 10c. Pascal QMDv02_01: program region base for 32-bit PROGRAM_OFFSET
-    mov     rdi, [rbp + GMOD_VRAM_CODE]
-    call    gpu_set_program_region
-    test    rax, rax
-    js      .err_prog_reg
-
     ; 11. Bake packed DEPENDENT_QMD0 hardware chains + single-root-PCAS pushbuffers!
     mov     rdi, [rbp + GMOD_CHAIN_PREF_VA]
     mov     rsi, [rbp + GMOD_QMDS_VA]
@@ -3160,21 +3168,18 @@ gpu_model_init:
     inc     ecx
     mov     dword [r8 + rcx*4], 0
     inc     ecx
-    mov     dword [r8 + rcx*4], NVM_HDR(0, NVC36F_SEM_ADDR_LO, 5)
-    inc     ecx
-    mov     [r8 + rcx*4], r9d
+    mov     qword [r9], 0
+    mov     dword [r8 + rcx*4], NVM_HDR(0, NVC06F_SEMAPHOREA, 4)
     inc     ecx
     mov     rax, r9
     shr     rax, 32
-    mov     [r8 + rcx*4], eax
+    mov     [r8 + rcx*4], eax           ; SEMAPHOREA: ADDR_HI
     inc     ecx
-    mov     [r8 + rcx*4], r10d
+    mov     [r8 + rcx*4], r9d           ; SEMAPHOREB: ADDR_LO
     inc     ecx
-    mov     rax, r10
-    shr     rax, 32
-    mov     [r8 + rcx*4], eax
+    mov     [r8 + rcx*4], r10d          ; SEMAPHOREC: PAYLOAD (32-bit)
     inc     ecx
-    mov     dword [r8 + rcx*4], NVC36F_SEM_EXEC_REL64
+    mov     dword [r8 + rcx*4], NVC06F_SEMD_RELEASE_WFI
     inc     ecx
     sfence
     mov     rdi, r8
@@ -3208,6 +3213,9 @@ gpu_model_init:
 .err_alloc: mov rax, -200
             jmp .ret
 .err_wait:  mov rax, -201
+            jmp .ret
+.err_prog_reg:
+            mov rax, -202
 
 .ret:
     add     rsp, 280
@@ -3747,7 +3755,4 @@ gpu_read_logits:
     pop     r13
     pop     r12
     pop     rbx
-    ret
-
-.err_prog_reg:
     ret

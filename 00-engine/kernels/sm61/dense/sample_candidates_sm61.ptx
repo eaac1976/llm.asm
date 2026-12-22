@@ -1,0 +1,124 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_sample_candidates(
+    .param .u64 scratch_va,
+    .param .u64 logits_va,
+    .param .u64 scores_va,
+    .param .u64 masks_va,
+    .param .u32 vocab_size,
+    .param .f32 bound_cap,
+    .param .f32 inv_penalty,
+    .param .f32 penalty
+)
+{
+    .shared .align 16 .b8 smem[128];
+    .reg .pred  %p<4>;
+    .reg .u32   %tidx, %bx, %lane, %warp, %vocab, %base_idx, %idx, %saddr, %mask, %t1;
+    .reg .f32   %m0, %m1, %tmp, %cap, %invp, %pen, %mulv, %bound;
+    .reg .f32   %v<4>;
+    .reg .u64   %sbase, %lbase, %obbase, %mkbase, %boff, %ptr0, %ptr1;
+
+    mov.u32 %tidx, %tid.x;
+    mov.u32 %bx,   %ctaid.x;
+    and.b32 %lane, %tidx, 31;
+    shr.u32 %warp, %tidx, 5;
+
+    ld.param.u64 %sbase,  [scratch_va];
+    ld.param.u64 %lbase,  [logits_va];
+    ld.param.u64 %obbase, [scores_va];
+    ld.param.u64 %mkbase, [masks_va];
+    ld.param.u32 %vocab,  [vocab_size];
+    ld.param.f32 %cap,    [bound_cap];
+    ld.param.f32 %invp,   [inv_penalty];
+    ld.param.f32 %pen,    [penalty];
+
+    // Load 64 partition maxima (2 per lane) and reduce to minimum witness
+    mul.wide.u32 %boff, %lane, 4;
+    add.u64 %ptr0, %sbase, %boff;
+    ld.global.f32 %m0, [%ptr0 + 0];
+    ld.global.f32 %m1, [%ptr0 + 128];
+    min.f32 %m0, %m0, %m1;
+    shfl.sync.bfly.b32 %tmp, %m0, 16, 0x1f, 0xffffffff; min.f32 %m0, %m0, %tmp;
+    shfl.sync.bfly.b32 %tmp, %m0, 8,  0x1f, 0xffffffff; min.f32 %m0, %m0, %tmp;
+    shfl.sync.bfly.b32 %tmp, %m0, 4,  0x1f, 0xffffffff; min.f32 %m0, %m0, %tmp;
+    shfl.sync.bfly.b32 %tmp, %m0, 2,  0x1f, 0xffffffff; min.f32 %m0, %m0, %tmp;
+    shfl.sync.bfly.b32 %tmp, %m0, 1,  0x1f, 0xffffffff; min.f32 %m0, %m0, %tmp;
+
+    setp.lt.f32 %p3, %m0, 0f00000000;
+    selp.f32 %mulv, %pen, %invp, %p3;
+    mul.f32 %bound, %m0, %mulv;
+    min.f32 %bound, %bound, %cap;
+
+    // Each warp handles 4 consecutive 32-element spans
+    mad.lo.u32 %t1, %bx, 8, %warp;
+    mad.lo.u32 %base_idx, %t1, 128, %lane;
+    mul.wide.u32 %boff, %base_idx, 4;
+    add.u64 %ptr0, %lbase,  %boff;
+    add.u64 %ptr1, %obbase, %boff;
+
+    mov.f32 %v0, 0fFF800000;
+    mov.f32 %v1, 0fFF800000;
+    mov.f32 %v2, 0fFF800000;
+    mov.f32 %v3, 0fFF800000;
+
+    setp.lt.u32 %p2, %base_idx, %vocab;
+    @%p2 ld.global.f32 %v0, [%ptr0 + 0];
+    add.u32 %idx, %base_idx, 32;
+    setp.lt.u32 %p2, %idx, %vocab;
+    @%p2 ld.global.f32 %v1, [%ptr0 + 128];
+    add.u32 %idx, %base_idx, 64;
+    setp.lt.u32 %p2, %idx, %vocab;
+    @%p2 ld.global.f32 %v2, [%ptr0 + 256];
+    add.u32 %idx, %base_idx, 96;
+    setp.lt.u32 %p2, %idx, %vocab;
+    @%p2 ld.global.f32 %v3, [%ptr0 + 384];
+
+    setp.eq.u32 %p3, %lane, 0;
+    shl.b32 %t1, %warp, 4;
+    mov.u32 %saddr, smem;
+    add.u32 %saddr, %saddr, %t1;
+
+    setp.lt.u32 %p2, %base_idx, %vocab;
+    setp.ge.and.f32 %p2, %v0, %bound, %p2;
+    vote.sync.ballot.b32 %mask, %p2, 0xffffffff;
+    @%p2 st.global.f32 [%ptr1 + 0], %v0;
+    @%p3 st.shared.u32 [%saddr + 0], %mask;
+
+    add.u32 %idx, %base_idx, 32;
+    setp.lt.u32 %p2, %idx, %vocab;
+    setp.ge.and.f32 %p2, %v1, %bound, %p2;
+    vote.sync.ballot.b32 %mask, %p2, 0xffffffff;
+    @%p2 st.global.f32 [%ptr1 + 128], %v1;
+    @%p3 st.shared.u32 [%saddr + 4], %mask;
+
+    add.u32 %idx, %base_idx, 64;
+    setp.lt.u32 %p2, %idx, %vocab;
+    setp.ge.and.f32 %p2, %v2, %bound, %p2;
+    vote.sync.ballot.b32 %mask, %p2, 0xffffffff;
+    @%p2 st.global.f32 [%ptr1 + 256], %v2;
+    @%p3 st.shared.u32 [%saddr + 8], %mask;
+
+    add.u32 %idx, %base_idx, 96;
+    setp.lt.u32 %p2, %idx, %vocab;
+    setp.ge.and.f32 %p2, %v3, %bound, %p2;
+    vote.sync.ballot.b32 %mask, %p2, 0xffffffff;
+    @%p2 st.global.f32 [%ptr1 + 384], %v3;
+    @%p3 st.shared.u32 [%saddr + 12], %mask;
+
+    bar.sync 0;
+    setp.ne.u32 %p2, %warp, 0;
+    @%p2 bra EXIT;
+
+    shl.b32 %t1, %lane, 2;
+    mov.u32 %saddr, smem;
+    add.u32 %saddr, %saddr, %t1;
+    ld.shared.u32 %mask, [%saddr];
+    mad.lo.u32 %idx, %bx, 32, %lane;
+    mul.wide.u32 %boff, %idx, 4;
+    add.u64 %ptr0, %mkbase, %boff;
+    st.global.u32 [%ptr0], %mask;
+EXIT:
+    ret;
+}

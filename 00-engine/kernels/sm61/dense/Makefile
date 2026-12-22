@@ -1,4 +1,4 @@
-# Volta SM70 (GV100 / Tesla V100): Pure x86-64 NASM + Hand-Assembled SM70 SASS GPU Engine
+# Pascal SM61 (GP10x / Quadro P2000): Pure x86-64 NASM + Hand-Assembled SM61 SASS GPU Engine
 # Zero libcuda.so. Zero libc. Zero nvcc. Zero ptxas. Built ONLY with nasm + ld.
 
 NASM      := nasm
@@ -12,7 +12,7 @@ LDFLAGS   := -static -nostdlib --gc-sections -s -z noexecstack
 OBJS := \
 	$(BUILD)/sampling.o \
 	$(BUILD)/nvrm.o \
-	$(BUILD)/kernels_sm70.o \
+	$(BUILD)/kernels_sm61.o \
 	$(BUILD)/gguf_loader.o $(BUILD)/tokenizer_gguf.o \
 	$(BUILD)/gpu_model.o \
 	$(BUILD)/main.o \
@@ -21,7 +21,7 @@ OBJS := \
 	$(BUILD)/pretok.o \
 	$(BUILD)/math.o
 
-.PHONY: all clean audit test-hello test-sass test-gguf-cpu test-sampling test-q8 test-kquant test-gqa
+.PHONY: all clean audit test-hello test-sass test-gguf-cpu test-sampling test-q8 test-kquant test-gqa test-decode-extra
 
 all: $(BUILD)/asm-llm-gpu
 
@@ -32,6 +32,9 @@ $(BUILD)/nvrm.o: nvrm.asm nvrm_consts.inc | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $@ $<
 
 $(BUILD)/sampling.o: $(BASE)/sampling.asm | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $@ $<
+
+$(BUILD)/kernels_sm61.o: kernels_sm61.asm sass_sm61.inc $(wildcard *_sm61.inc) | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $@ $<
 
 $(BUILD)/kernels_sm70.o: kernels_sm70.asm kernels_sample_sm70.inc kernels_prefill_sm70.asm $(BASE)/matvec_128.inc sass_sm70.inc q4k/kernels_q4k_sm70.asm q4k/kernels_q4k_prefill_sm70.asm q4k/kernels_q4k_dp4a_sm70.asm q4k/kernels_gqa_hmma_sm70.asm | $(BUILD)
@@ -92,7 +95,7 @@ NVDISASM ?= nvdisasm
 test-sass: | $(BUILD)
 	nasm -Werror -f bin -I. -o $(BUILD)/hello_sm61.bin test_sass_sm61.asm
 	python3 -I check_sass_sm61.py $(BUILD)/hello_sm61.bin hello_sm61.ptx --ptxas $(PTXAS) --nvdisasm $(NVDISASM)
-	@for k in copy_last_x rmsnorm_batch_outf16 swiglu_batch_f32 swiglu_batch_outf16 swiglu_vec argmax_p2 argmax_p1 rmsnorm quant_q8_1_vec rmsnorm_q8_1 matvec_q4_k_q8_1 matvec_q4_k_q8_1_4w matvec_swiglu_q4_k_q8_1 matvec_q6_k_q8_1 matvec_q6_k_q8_1_4w embed_dequant matvec_q8_0 rmsnorm_matvec_q8_0 matvec_q8_0_4w matvec_swiglu_q8_0 rmsnorm_matvec_swiglu_q8_0 fused_qk_rope_gqa fused_qk_rope_gqa_f16 fused_qk_rope_gqa_bias fused_qk_rope_gqa_bias_f16; do \
+	@for k in copy_last_x rmsnorm_batch_outf16 swiglu_batch_f32 swiglu_batch_outf16 swiglu_vec argmax_p2 argmax_p1 rmsnorm quant_q8_1_vec rmsnorm_q8_1 matvec_q4_k_q8_1 matvec_q4_k_q8_1_4w matvec_swiglu_q4_k_q8_1 matvec_q6_k_q8_1 matvec_q6_k_q8_1_4w embed_dequant matvec_q8_0 rmsnorm_matvec_q8_0 matvec_q8_0_4w matvec_swiglu_q8_0 rmsnorm_matvec_swiglu_q8_0 fused_qk_rope_gqa fused_qk_rope_gqa_f16 fused_qk_rope_gqa_bias fused_qk_rope_gqa_bias_f16 sample_candidates embed_q4_k embed_q6_k matvec_128 swiglu_128; do \
 		printf 'bits 64\n%%include "sass_sm61.inc"\n%%include "%s_sm61.inc"\n' "$$k" > $(BUILD)/sass_$$k.asm; \
 		nasm -Werror -f bin -I. -o $(BUILD)/$${k}_sm61.bin $(BUILD)/sass_$$k.asm; \
 		$(PTXAS) -arch=sm_61 $${k}_sm61.ptx -o $(BUILD)/$${k}_sm61.cubin; \
@@ -151,3 +154,8 @@ test-gqa: $(BUILD)/nvrm.o | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_gqa_sm61.o test_gqa_sm61.asm
 	$(LD) $(LDFLAGS) -o $(BUILD)/test_gqa_sm61 $(BUILD)/nvrm.o $(BUILD)/test_gqa_sm61.o
 	$(BUILD)/test_gqa_sm61
+
+test-decode-extra: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_decode_extra_sm61.o test_decode_extra_sm61.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_decode_extra_sm61 $(BUILD)/nvrm.o $(BUILD)/test_decode_extra_sm61.o
+	$(BUILD)/test_decode_extra_sm61
