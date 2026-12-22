@@ -21,7 +21,7 @@ OBJS := \
 	$(BUILD)/pretok.o \
 	$(BUILD)/math.o
 
-.PHONY: all clean audit test-hello test-sass test-gguf-cpu test-sampling test-q8 test-kquant test-gqa test-decode-extra test-prefill-a test-prefill-b
+.PHONY: all clean test-hello test-sass test-gguf-cpu test-sampling test-q8 test-kquant test-gqa test-decode-extra test-prefill-a test-prefill-b
 
 all: $(BUILD)/asm-llm-gpu
 
@@ -35,9 +35,6 @@ $(BUILD)/sampling.o: $(BASE)/sampling.asm | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $@ $<
 
 $(BUILD)/kernels_sm61.o: kernels_sm61.asm sass_sm61.inc $(wildcard *_sm61.inc) | $(BUILD)
-	$(NASM) $(NASMFLAGS) -o $@ $<
-
-$(BUILD)/kernels_sm70.o: kernels_sm70.asm kernels_sample_sm70.inc kernels_prefill_sm70.asm $(BASE)/matvec_128.inc sass_sm70.inc q4k/kernels_q4k_sm70.asm q4k/kernels_q4k_prefill_sm70.asm q4k/kernels_q4k_dp4a_sm70.asm q4k/kernels_gqa_hmma_sm70.asm | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $@ $<
 
 $(BUILD)/gguf_loader.o: gguf_loader.asm $(BASE)/gguf_consts.inc $(SHARED)/constants.inc | $(BUILD)
@@ -67,9 +64,6 @@ $(BUILD)/math.o: $(SHARED)/math.asm $(SHARED)/isa.inc | $(BUILD)
 $(BUILD)/asm-llm-gpu: $(OBJS)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 	ls -lh $@
-
-audit: $(BUILD)/kernels_sm70.o $(BUILD)/asm-llm-gpu
-	python3 audit_sass_sm70.py $(BUILD)/kernels_sm70.o $(BUILD)/asm-llm-gpu
 
 $(BUILD)/test_gguf_loader.o: test_gguf_loader.asm $(SHARED)/constants.inc | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $@ $<
