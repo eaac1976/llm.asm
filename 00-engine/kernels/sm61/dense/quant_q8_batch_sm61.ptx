@@ -1,0 +1,91 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+.visible .entry k_quant_q8_batch(
+    .param .u64 out_q8_va,
+    .param .u64 out_sc_va,
+    .param .u64 in_x_va,
+    .param .u64 state_va,
+    .param .u32 dim
+)
+{
+    .reg .pred  %p<4>;
+    .reg .u32   %tidx, %b, %warp, %lane, %batch_B, %dim, %idx, %nblk, %blk;
+    .reg .s32   %qi;
+    .reg .f32   %v, %amax, %tmp, %sc, %inv_sc;
+    .reg .u64   %pstate, %pin, %pq8, %psc, %boff, %p;
+
+    mov.u32 %tidx, %tid.x;
+    mov.u32 %b,    %ctaid.x;
+    shr.u32 %warp, %tidx, 5;
+    and.b32 %lane, %tidx, 31;
+
+    ld.param.u64 %pstate, [state_va];
+    ld.global.u32 %batch_B, [%pstate + 16];
+    setp.ge.u32 %p0, %b, %batch_B;
+    @%p0 bra EXIT;
+
+    ld.param.u64 %pin, [in_x_va];
+    ld.param.u64 %pq8, [out_q8_va];
+    ld.param.u64 %psc, [out_sc_va];
+    ld.param.u32 %dim, [dim];
+
+    mul.wide.u32 %boff, %b, %dim;
+    add.u64 %pq8, %pq8, %boff;
+    shl.b64 %boff, %boff, 2;
+    add.u64 %pin, %pin, %boff;
+
+    shr.u32 %nblk, %dim, 5;
+    mul.wide.u32 %boff, %b, %nblk;
+    shl.b64 %boff, %boff, 2;
+    add.u64 %psc, %psc, %boff;
+
+    setp.eq.u32 %p2, %lane, 0;
+    mov.u32 %blk, %warp;
+BLK_LP:
+    setp.ge.u32 %p1, %blk, %nblk;
+    @%p1 bra EXIT;
+
+    mad.lo.u32 %idx, %blk, 32, %lane;
+    mul.wide.u32 %boff, %idx, 4;
+    add.u64 %p, %pin, %boff;
+    ld.global.f32 %v, [%p];
+
+    abs.f32 %amax, %v;
+    shfl.sync.bfly.b32 %tmp, %amax, 16, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %tmp;
+    shfl.sync.bfly.b32 %tmp, %amax, 8, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %tmp;
+    shfl.sync.bfly.b32 %tmp, %amax, 4, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %tmp;
+    shfl.sync.bfly.b32 %tmp, %amax, 2, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %tmp;
+    shfl.sync.bfly.b32 %tmp, %amax, 1, 0x1f, 0xffffffff;
+    max.f32 %amax, %amax, %tmp;
+
+    mul.f32 %sc, %amax, 0f3C010204;
+    rcp.approx.ftz.f32 %inv_sc, %amax;
+    setp.gt.f32 %p3, %amax, 0f00000000;
+    selp.f32 %inv_sc, %inv_sc, 0f00000000, %p3;
+    mul.f32 %inv_sc, %inv_sc, 0f42FE0000;
+
+    mul.f32 %v, %v, %inv_sc;
+    cvt.rni.s32.f32 %qi, %v;
+    min.s32 %qi, %qi, 127;
+    max.s32 %qi, %qi, -127;
+
+    cvt.u64.u32 %boff, %idx;
+    add.u64 %p, %pq8, %boff;
+    st.global.s8 [%p], %qi;
+
+    @!%p2 bra NO_ST_SC;
+    mul.wide.u32 %boff, %blk, 4;
+    add.u64 %p, %psc, %boff;
+    st.global.f32 [%p], %sc;
+NO_ST_SC:
+    add.u32 %blk, %blk, 8;
+    bra BLK_LP;
+EXIT:
+    ret;
+}

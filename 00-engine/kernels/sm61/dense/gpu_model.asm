@@ -18,6 +18,7 @@ extern k_embed_q4_k, k_embed_q6_k
 extern k_matvec_q4_k, k_matvec_q4_k_4w, k_matvec_swiglu_q4_k
 extern k_matvec_q6_k, k_matvec_q6_k_4w
 extern k_gemm_q8_0_hmma_sm70, k_gemm_q4_k_hmma_sm86, k_gemm_q6_k_hmma_sm86
+extern k_gemm_dp4a_q8_0, k_gemm_dp4a_q4_k, k_gemm_dp4a_q6_k
 extern k_gemm_q4_k_hmma_64x128, k_gemm_q6_k_hmma_64x128
 extern k_swiglu_batch_outf16
 extern k_quant_q8_1_vec, k_rmsnorm_q8_1
@@ -982,38 +983,40 @@ bake_bp_gemm:
     jmp     .done
 
 .kquant:
-    lea     rsi, [rel k_gemm_q8_0_hmma_sm70]
-    lea     rcx, [rel k_gemm_q4_k_hmma_sm86]
+    ; Pascal SM61 tiled DP4A GEMM (reads Q8_0 activations PX_Q8 + PX_SC)
+    lea     rsi, [rel k_gemm_dp4a_q8_0]
+    lea     rcx, [rel k_gemm_dp4a_q4_k]
     cmp     eax, QCLASS_Q4K
     cmove   rsi, rcx
-    lea     rcx, [rel k_gemm_q6_k_hmma_sm86]
+    lea     rcx, [rel k_gemm_dp4a_q6_k]
     cmp     eax, QCLASS_Q6K
     cmove   rsi, rcx
     mov     rdi, rbx
     mov     edx, 1                      ; grid_x patched to (B+63)>>6
-    mov     rcx, 128
-    mov     r8d, 128
-    mov     r9d, 0x4000
+    mov     rcx, 256
+    mov     r8d, 96
+    mov     r9d, 0x1400
     call    alloc_qmd_slot              ; rax = qmd, rdx = cbuf0
-    mov     ecx, r15d
-    shr     ecx, 6                      ; static grid_y = M / 64 (swizzled!)
+    lea     ecx, [r15d + 63]
+    shr     ecx, 6                      ; static grid_y = (M+63)>>6
     mov     [rax + 13*4], ecx
     mov     [rdx + 0x140], r12          ; Y_va
     mov     [rdx + 0x148], r13          ; W_va
-    mov     rax, [rel packed_f16_va]
-    mov     [rdx + 0x150], rax          ; X in HMMA B-fragment order
+    mov     rax, [rbp + GMOD_VA_PX_Q8]
+    mov     [rdx + 0x150], rax          ; X_q8_va
+    mov     rax, [rbp + GMOD_VA_PX_SC]
+    mov     [rdx + 0x158], rax          ; X_sc_va
     mov     rax, [rbp + GMOD_VA_VRAM_STATE]
-    mov     [rdx + 0x158], rax          ; state_va
-    mov     [rdx + 0x160], r15d         ; M
+    mov     [rdx + 0x160], rax          ; state_va
+    mov     [rdx + 0x168], r15d         ; M
     mov     eax, [rsp]
-    mov     [rdx + 0x164], eax          ; K
+    mov     [rdx + 0x16c], eax          ; K
     mov     eax, [rel arg_stride]
-    mov     [rdx + 0x168], eax          ; W_row_stride
+    mov     [rdx + 0x170], eax          ; W_row_stride
     mov     eax, [rel arg_add]
-    mov     [rdx + 0x16c], eax          ; add_res
+    mov     [rdx + 0x174], eax          ; add_res
     mov     eax, [rel arg_ldy]
-    mov     [rdx + 0x170], eax          ; ldY (0 -> M)
-    mov     dword [rdx + 0x174], 1
+    mov     [rdx + 0x178], eax          ; ldY (0 -> M)
 
     mov     edi, [rsp + 8]
     mov     esi, BP_PATCH_GEMM_KQUANT
@@ -1069,7 +1072,7 @@ bake_bp_rmsnorm_q8:
     mov     [rdx + 0x170], eax
     mov     rdi, r12
     sub     rdi, [rel bp_slot_base]
-    mov     esi, BP_PATCH_GX_BPAD
+    mov     esi, BP_PATCH_GX_B
     xor     edx, edx
     xor     ecx, ecx
     xor     r8d, r8d
@@ -2541,7 +2544,7 @@ gpu_model_init:
 
     mov     rdi, [rsp + 168]
     mov     rsi, [rel li_in_norm]
-    call    bake_bp_rmsnorm_f16
+    call    bake_bp_rmsnorm_q8
     inc     qword [rsp + 168]
 
 .bp_qkv_gemm:
@@ -2715,9 +2718,12 @@ gpu_model_init:
     call    record_bp_patch
     inc     qword [rsp + 168]
 
-    ; Attention emits Q8 blocks or packed FP16 fragments for the O projection.
+    ; Attention emits Q8_0 blocks (PX_Q8 + PX_SC) for Pascal DP4A O-projection.
     mov     rdi, [rsp + 168]
-    lea     rsi, [rel k_causal_gqa_batch_outf16]
+    lea     rsi, [rel k_causal_gqa_batch]
+    lea     rax, [rel k_causal_gqa_batch_f16]
+    cmp     dword [kv_fp16], 0
+    cmovne  rsi, rax
     mov     eax, [rbx + CTX_N_HEADS]
     xor     edx, edx
     div     dword [rel gqa_pair]
@@ -2726,10 +2732,11 @@ gpu_model_init:
     mov     r8d, 64
     mov     r9d, 0x4000
     call    alloc_qmd_slot
-    mov     rax, [rel packed_f16_va]
+    mov     rax, [rbp + GMOD_VA_PX_Q8]
     mov     [rdx + 0x140], rax
-    mov     qword [rdx + 0x148], 0
-    mov     esi, BP_PATCH_GQA_F16
+    mov     rax, [rbp + GMOD_VA_PX_SC]
+    mov     [rdx + 0x148], rax
+    mov     esi, BP_PATCH_GQA_Q8
 .bp_gqa_common:
     mov     rax, [rbp + GMOD_VA_PQKV]
     mov     [rdx + 0x150], rax
@@ -2841,7 +2848,7 @@ gpu_model_init:
 .bp_ffn_kquant:
     mov     rdi, [rsp + 168]
     mov     rsi, [rel li_post_norm]
-    call    bake_bp_rmsnorm_f16
+    call    bake_bp_rmsnorm_q8
     inc     qword [rsp + 168]
 
 .bp_ffn_gu_gemm:
@@ -2916,27 +2923,29 @@ gpu_model_init:
 
 .bp_k_swiglu:
     mov     rdi, [rsp + 168]
-    lea     rsi, [rel k_swiglu_batch_outf16]
-    mov     rdx, [rbx + CTX_HIDDEN_DIM]
-    add     rdx, 1023
-    shr     rdx, 10
+    lea     rsi, [rel k_swiglu_quant_q8_batch]
+    mov     rdx, 64
     mov     rcx, 256
     mov     r8d, 32
-    mov     r9d, 0x400
+    mov     r9d, 0
     call    alloc_qmd_slot
-    mov     rax, [rbp + GMOD_VA_PGU]
-    mov     [rdx + 0x148], rax
-    mov     rax, [rel packed_f16_va]
+    mov     rax, [rbp + GMOD_VA_PX_Q8]
     mov     [rdx + 0x140], rax
-    mov     rax, [rsp + 256]
+    mov     rax, [rbp + GMOD_VA_PX_SC]
+    mov     [rdx + 0x148], rax
+    mov     rax, [rbp + GMOD_VA_PGU]
     mov     [rdx + 0x150], rax
+    mov     rax, [rbp + GMOD_VA_VRAM_STATE]
+    mov     [rdx + 0x158], rax
     mov     eax, [rbx + CTX_HIDDEN_DIM]
-    mov     [rdx + 0x158], eax
+    mov     [rdx + 0x160], eax
     mov     eax, [rsp + 264]
-    mov     [rdx + 0x15c], eax
+    mov     [rdx + 0x164], eax
+    mov     rax, [rsp + 256]
+    mov     [rdx + 0x168], rax
     mov     rdi, [rsp + 168]
     sub     rdi, [rel bp_slot_base]
-    mov     esi, BP_PATCH_GY_B
+    mov     esi, BP_PATCH_GX_B
     xor     edx, edx
     xor     ecx, ecx
     xor     r8d, r8d
@@ -3532,22 +3541,23 @@ gpu_prefill_batch:
     jmp     .p_next
 
 .p_gemm_kq:
-    lea     rsi, [rel k_gemm_q8_0_hmma_sm70]
-    lea     rax, [rel k_gemm_q4_k_hmma_sm86]
+    lea     rsi, [rel k_gemm_dp4a_q8_0]
+    lea     rax, [rel k_gemm_dp4a_q4_k]
     cmp     word [r11 + bp_patch.flags], QCLASS_Q4K
     cmove   rsi, rax
-    lea     rax, [rel k_gemm_q6_k_hmma_sm86]
+    lea     rax, [rel k_gemm_dp4a_q6_k]
     cmp     word [r11 + bp_patch.flags], QCLASS_Q6K
     cmove   rsi, rax
     mov     edx, [rsp + 84]
-    mov     r8d, 0x4000
-    mov     r9d, (128 << 16) | QMDP_VERSION_V02_01
+    mov     r8d, 0x1400
+    mov     r9d, (256 << 16) | QMDP_VERSION_V02_01
     lea     rax, [rel sass_kernels_start]
     sub     rsi, rax
     add     rsi, [rbx + GMOD_VRAM_CODE]
     mov     ecx, [r11 + bp_patch.m_dim]
+    add     ecx, 63
     shr     ecx, 6
-    mov     r10d, 128
+    mov     r10d, 96
     call    patch_qmd_kernel
     jmp     .p_next
 

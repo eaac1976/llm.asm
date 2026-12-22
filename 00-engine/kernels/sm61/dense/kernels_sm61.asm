@@ -1,7 +1,7 @@
 ; ============================================================================
 ; kernels_sm61.asm - Pascal SM61 (GP10x / Quadro P2000) SASS Kernel Pack
 ;
-; Contains all 41 real SM61 kernels verified byte-for-byte vs CUDA ptxas
+; Contains all 47 real SM61 kernels verified byte-for-byte vs CUDA ptxas
 ; (`make test-sass`) and smoke-tested on Quadro P2000 hardware:
 ;   - Decode (25): embed_dequant, embed_q4_k, embed_q6_k, rmsnorm,
 ;     rmsnorm_q8_1, quant_q8_1_vec, matvec_q8_0, matvec_q8_0_4w,
@@ -15,6 +15,8 @@
 ;   - Prefill Fase A (11): embed_batch{,_q4_k,_q6_k},
 ;     qk_norm_rope_kv_batch{,_f16,_bias,_bias_f16},
 ;     causal_gqa_batch{,_f16,_outf16,_f16_outf16}
+;   - Prefill Fase B (6): rmsnorm_quant_q8_batch, quant_q8_batch,
+;     swiglu_quant_q8_batch, gemm_dp4a_{q8_0,q4_k,q6_k}
 ;
 ; Prefill / Tensor Core / SM86-compat symbols not yet ported to Pascal SM61
 ; are exported as explicit EXIT-only stubs so single-token decode links cleanly.
@@ -87,6 +89,14 @@ SM61_KERNEL causal_gqa_batch_f16
 SM61_KERNEL causal_gqa_batch_outf16
 SM61_KERNEL causal_gqa_batch_f16_outf16
 
+; --- Prefill Fase B kernels (6 byte-exact vs ptxas, 0 c[0x2]) ---
+SM61_KERNEL rmsnorm_quant_q8_batch
+SM61_KERNEL quant_q8_batch
+SM61_KERNEL swiglu_quant_q8_batch
+SM61_KERNEL gemm_dp4a_q8_0
+SM61_KERNEL gemm_dp4a_q4_k
+SM61_KERNEL gemm_dp4a_q6_k
+
 ; --- Unported prefill / SM86-compat EXIT-only stubs ---
 align 256
 sm61_exit_stub:
@@ -104,9 +114,6 @@ global k_%1
 k_%1 equ sm61_exit_stub
 %endmacro
 
-SM61_STUB rmsnorm_quant_q8_batch
-SM61_STUB quant_q8_batch
-SM61_STUB swiglu_quant_q8_batch
 SM61_STUB gemm_imma_q8_0
 SM61_STUB gemm_imma_64x128_q8_0
 SM61_STUB gemm_imma_16x16_sk4_q8_0

@@ -160,7 +160,7 @@ _start:
     mov     qword [rel cfg_print_toks], 0
     ; Pascal SM61 batch-prefill kernels are currently EXIT-only stubs;
     ; default to serial prefill so CLI and --serve-abi work safely out of the box.
-    mov     qword [rel cfg_pp_serial], 1
+    mov     qword [rel cfg_pp_serial], 0
     mov     qword [rel cfg_bench_pp], 0
 
     ; Parse CLI args
