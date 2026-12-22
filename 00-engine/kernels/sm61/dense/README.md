@@ -1,38 +1,48 @@
 # Pascal `SM61` (`GP10x` / Quadro P2000) bring-up
 
 This directory starts as a copy of the [Volta SM70 engine](../../sm70/dense/README.md).
-The driver layer, all **30 single-token decode/utility SM61 kernels**, `QMDv02_01`
-launch wiring in `gpu_model.asm`, and the Linux-static `asm-llm-gpu` binary are
-now working on Pascal hardware.
+The driver layer, all **47 real SM61 decode + batched-prefill kernels**
+(including tiled `DP4A` GEMMs for `Q8_0`, `Q4_K`, and `Q6_K`), `QMDv02_01` launch
+wiring in `gpu_model.asm`, and the Linux-static `asm-llm-gpu` binary are now
+working end-to-end on Pascal hardware with **batched prefill enabled by default**.
 
 **Status on a Quadro P2000 (4 GiB, SM61, driver 580.196.07):**
-- **Real LLM inference works end-to-end with zero Xids** using `--pp-serial`:
-  - `Qwen3-0.6B-Q4_K_M.gguf` (`--kv-fp16`, greedy): `"2 + 2 equals 4."` — prefill `141.96 tok/s`, decode **`93.80 tok/s`**
-  - `Qwen3-0.6B-Q4_K_M.gguf` (`--kv-fp32`, greedy): `"2 + 2 = 4."` — prefill `145.07 tok/s`, decode **`94.25 tok/s`**
-  - `Qwen3-0.6B-Q4_K_M.gguf` (`--kv-fp16`, `--temp 0.6 --top-k 20`): coherent 36-token answer — decode **`104.67 tok/s`**
-  - `Qwen3-0.6B-Q8_0.gguf` (`--kv-fp16`, greedy): `"2 + 2 = 4."` — prefill `142.45 tok/s`, decode **`97.66 tok/s`**
-  - `Qwen3-4B-Q4_K_M.gguf` (`2.32 GiB`, `--max-seq 1024`, `311-QMD` graph):
-    - `--kv-fp16`, greedy: `"2 + 2 equals 4."` — prefill `21.17 tok/s`, decode **`16.70 tok/s`**
-    - `--kv-fp16`, `--temp 0.6 --top-k 20`: coherent 37-token answer — prefill `21.14 tok/s`, decode **`18.50 tok/s`**
-    - `--kv-fp32`, greedy: `"2 + 2 equals 4."` — prefill `21.13 tok/s`, decode **`16.61 tok/s`**
-- `make test-sass`: **30/30** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** after converting `rcp.approx.f32`/`rsqrt.approx.f32` to `.ftz`).
+- **Real LLM inference + batched `DP4A` prefill work end-to-end with zero Xids** (`cfg_pp_serial = 0`; `--pp-serial` remains available):
+  - `Qwen3-0.6B-Q4_K_M`: `llama-tokenize` `7/7`, `llama-cli`/serial/batched greedy parity `9/9` (`--kv-fp16` and `--kv-fp32`: `"The capital of France is **Paris**."`), incremental 3-turn KV chat `3/3` (`7349`), sampling (`top-k=1 == greedy`, seeded `42/42/43`) PASS.
+  - `Qwen3-0.6B-Q8_0`: `llama-tokenize` `7/7`, `llama-cli`/serial/batched greedy parity `9/9` (`"The capital of France is **Paris**."`).
+  - `Qwen3-4B-Q4_K_M` (`2.32 GiB`, `--max-seq 1024`, `311-QMD` graph): `llama-tokenize` `7/7`, incremental 3-turn KV chat `3/3` (`7349`), `--kv-fp16` `"The capital of France is **Paris**."` (pre-existing close logit tie under `--kv-fp32 --pp-serial`: `'**Paris**'` vs `'Paris'`).
+- **Performance vs `llama.cpp` (`cbaade7`, CUDA 12.4, `-ctk f16 -ctv f16`, `193 MiB` binaries vs `205 KiB` static zero-libc `build/asm-llm-gpu`):**
+
+| Model | Test | Serial `asm-llm-gpu` | Batched `asm-llm-gpu` | Speedup | `llama-bench` | Ratio vs `llama.cpp` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `Qwen3-0.6B-Q4_K_M` | `pp64` | `145.41 tok/s` | **`1,039.28 tok/s`** | **7.15×** | `1,690.08 ± 82.57` | `0.61×` |
+| `Qwen3-0.6B-Q4_K_M` | `pp256` | — | **`1,123.62 tok/s`** | — | `2,181.85 ± 3.32` | `0.51×` |
+| `Qwen3-0.6B-Q4_K_M` | `tg128` | `106.86 tok/s` | **`105.42 tok/s`** | — | `115.09 ± 0.90` | `0.92×` |
+| `Qwen3-0.6B-Q8_0` | `pp64` | `142.98 tok/s` | **`1,005.18 tok/s`** | **7.03×** | `1,963.43 ± 2.96` | `0.51×` |
+| `Qwen3-0.6B-Q8_0` | `pp256` | — | **`1,216.07 tok/s`** | — | `2,560.60 ± 36.70` | `0.47×` |
+| `Qwen3-0.6B-Q8_0` | `tg128` | `110.33 tok/s` | **`108.41 tok/s`** | — | `81.10 ± 0.04` | **`1.34×`** |
+| `Qwen3-4B-Q4_K_M` | `pp64` | `21.21 tok/s` | **`141.72 tok/s`** | **6.68×** | `331.22 ± 6.85` | `0.43×` |
+| `Qwen3-4B-Q4_K_M` | `pp256` | — | **`162.68 tok/s`** | — | `366.93 ± 4.39` | `0.44×` |
+| `Qwen3-4B-Q4_K_M` | `tg128` | `19.05 tok/s` | **`18.91 tok/s`** | — | `22.33 ± 0.72` | `0.85×` |
+
+- `make test-sass`: **47/47** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** enforced automatically).
 - `nvdisasm -b SM61` decodes the full `kernels_sm61.o` pack cleanly.
-- Hardware smoke tests pass with zero Xids: `test-hello`, `test-copy-last-x`, `test-rmsnorm`, `test-swiglu`, `test-swiglu-f16`, `test-argmax`, `test-tier1`, `test-tier2`, `test-q8`, `test-kquant`, `test-gqa`, `test-decode-extra`.
-- `build/asm-llm-gpu` (`161 KiB` static zero-libc ELF, `GNU_STACK RW`, no `INTERP`).
+- Hardware smoke tests pass with zero Xids: `test-hello`, `test-copy-last-x`, `test-rmsnorm`, `test-swiglu`, `test-swiglu-f16`, `test-argmax`, `test-tier1`, `test-tier2`, `test-q8`, `test-kquant`, `test-gqa`, `test-decode-extra`, `test-prefill-a`, `test-prefill-b`.
+- `build/asm-llm-gpu` (`205 KiB` static zero-libc ELF, `GNU_STACK RW`, no `INTERP`).
 
 | Piece | Pascal state |
 | --- | --- |
 | `nvrm.asm` init | `PASCAL_CHANNEL_GPFIFO_A (0xC06F)`, `PASCAL_COMPUTE_B (0xC1C0)`, `PASCAL_DMA_COPY_B (0xC1B5)`, SYNC context share, host `SEMAPHOREA..D` releases, per-channel USERD offsets, 32-bit memory windows, throttled and non-throttled local memory |
 | `gpu_fill_qmd_base` | `QMDv02_01`: 32-bit `PROGRAM_OFFSET` from `gpu_set_program_region`, parameters at `c[0x0][0x140]`, `QMDP_DW4_DEP_LINK` chaining |
-| `kernels_sm61.asm` | 30 real SM61 kernels (full single-token decode + shared utility kernels) verified vs `ptxas` and on P2000; 26 unported prefill/HMMA/IMMA symbols exported as explicit `EXIT`-only stubs |
-| `gpu_model.asm` | Migrated to `QMDv02_01`, `c[0x0][0x140]`, Pascal `SEMAPHOREA..D` host release, `gpu_set_program_region` called before baking QMD slots, fixed `k_rmsnorm_matvec_q8_0` (`0x168/0x170/0x174`) and `BIAS_POINTERS` (`0x1b8`) |
+| `kernels_sm61.asm` | 47 real SM61 kernels: 25 decode + 4 shared utility + 11 Fase A prefill (`embed_batch*`, `qk_norm_rope_kv_batch*`, `causal_gqa_batch*`) + 6 Fase B prefill (`rmsnorm_quant_q8_batch`, `quant_q8_batch`, `swiglu_quant_q8_batch`, `gemm_dp4a_{q8_0,q4_k,q6_k}`); unused SM70/SM86 HMMA/IMMA symbols remain `EXIT`-only stubs |
+| `gpu_model.asm` | Migrated to `QMDv02_01`, `c[0x0][0x140]`, Pascal `SEMAPHOREA..D` host release, `gpu_set_program_region` before baking QMDs, fixed `BIAS_POINTERS` (`0x1b8` decode / `0x1a0` prefill), unified `Q8_0` DP4A batched prefill pipeline |
 | `targets/nvidia-gp10x.mk` | Linux-static target manifest (`UNPORTED_BINS := qwen35 multi-arch asm-llm-gpu-os`, `SASS_OBJECTS := kernels/sm61/dense/build/kernels_sm61.o`) |
-| Remaining | SM61 batch prefill kernels (currently `EXIT`-only stubs; use `--pp-serial`), `llama.cpp` parity check via `verify_gguf.py`, and optional `tools/sass-toolchain --arch SM61` support for `make verify-sass` |
+| Remaining (optional) | Double-buffered / `128×64` or split-K `DP4A` GEMM tuning to push `pp256` closer to `llama.cpp`, and `tools/sass-toolchain --arch SM61` support for `make verify-sass` |
 
 ```sh
-make test-sass          # all 30 SM61 kernels == ptxas bytes, and nvdisasm -b SM61 decodes them (needs CUDA 12.x)
+make test-sass          # all 47 SM61 kernels == ptxas bytes, 0 c[0x2] (needs CUDA 12.x)
 make                    # builds static zero-libc build/asm-llm-gpu with kernels_sm61.o
-./build/asm-llm-gpu -m /path/to/Qwen3-0.6B-Q4_K_M.gguf --pp-serial --kv-fp16 -p "What is 2+2?" -n 64
+./build/asm-llm-gpu -m /path/to/Qwen3-0.6B-Q4_K_M.gguf --kv-fp16 -p "What is 2+2?" -n 64
 ```
 
 The rest of this README describes the Volta engine this directory was copied from.
