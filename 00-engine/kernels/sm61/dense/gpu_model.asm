@@ -851,32 +851,43 @@ bake_decode_matvec:
     jmp     .do_alloc
 
 .sel_q4k:
-    ; Split K across four warps for projections with at most 5120 output rows.
+    ; Split K across four warps for M <= 2048, or M <= 5120 when K >= 2048 (4B Q/O/Down).
+    ; QMD regs match ptxas output (q4k_4w=40, q4k_1w=32, q6k_4w=32, q6k_1w=32).
     cmp     r15d, 2048
+    jbe     .q4k_4w
+    cmp     r15d, 5120
     ja      .q4k_1w
+    cmp     dword [rsp + 8], 2048
+    jb      .q4k_1w
+.q4k_4w:
     lea     rsi, [rel k_matvec_q4_k_q8_1_4w]
     mov     edx, r15d
-    mov     r8d, 48
+    mov     r8d, 40
     jmp     .do_alloc_kq
 .q4k_1w:
     lea     rsi, [rel k_matvec_q4_k_q8_1]
     lea     edx, [r15d + 3]
     shr     edx, 2
-    mov     r8d, 48
+    mov     r8d, 32
     jmp     .do_alloc_kq
 
 .sel_q6k:
     cmp     r15d, 2048
+    jbe     .q6k_4w
+    cmp     r15d, 5120
     ja      .q6k_1w
+    cmp     dword [rsp + 8], 2048
+    jb      .q6k_1w
+.q6k_4w:
     lea     rsi, [rel k_matvec_q6_k_q8_1_4w]
     mov     edx, r15d
-    mov     r8d, 48
+    mov     r8d, 32
     jmp     .do_alloc_kq
 .q6k_1w:
     lea     rsi, [rel k_matvec_q6_k_q8_1]
     lea     edx, [r15d + 3]
     shr     edx, 2
-    mov     r8d, 48
+    mov     r8d, 32
 
 .do_alloc_kq:
     mov     rdi, rbx
