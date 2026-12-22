@@ -1,8 +1,10 @@
 ; ============================================================================
-; test_tier2_sm61.asm - SM61 Smoke Test: k_quant_q8_1_vec + k_rmsnorm_q8_1
-;   1) k_quant_q8_1_vec: K=256, x=1.0f -> xq=127, d~1/127, s_x8=4.0f
-;   2) k_rmsnorm_q8_1:   dim=1024, x=2.0f, w=1.0f, eps=0, inv_dim=1/1024
-;                        -> out_xb=1.0f exact, xq=127, s_x8=4.0f
+; test_tier2_sm61.asm - SM61 Regression Test: k_quant_q8_1_vec + k_rmsnorm_q8_1
+;   Uses non-constant per-block pattern [2, -2, 0, 1] x 8 (mean(x^2) = 2.25 = 1.5^2)
+;   so stuck/saturated quantization (e.g. hidden c[0x2] in non-.ftz rcp) fails loudly!
+;   1) k_quant_q8_1_vec: K=256, x=[2x8, -2x8, 0x8, 1x8] -> xq={127,-127,0,64}, d~2/127, s_x8=1.0f
+;   2) k_rmsnorm_q8_1:   dim=1024, x=pattern, w=1.5f, eps=0, inv_dim=1/1024
+;                        -> out_xb=pattern exact, xq={127,-127,0,64}, d~2/127, s_x8=1.0f
 ; ============================================================================
 
 bits 64
@@ -33,11 +35,13 @@ extern sys_print_hex64
 
 %define F32_ZERO            0x00000000
 %define F32_ONE             0x3f800000
+%define F32_1_5             0x3fc00000
 %define F32_TWO             0x40000000
-%define F32_FOUR            0x40800000
+%define F32_NEG_TWO         0xc0000000
 %define F32_INV_1024        0x3a800000  ; 1.0f / 1024.0f
-%define DX_MIN              0x3c000000
-%define DX_MAX              0x3c030000
+; d = fp16(2.0 / 127.0) ~ 0.015747 (0x3c810000)
+%define DX_MIN              0x3c800000
+%define DX_MAX              0x3c820000
 
 %define Q_REGS              16
 %define Q_SHMEM             0
@@ -63,13 +67,13 @@ extern sys_print_hex64
 %define OFF_RN_XDS          0x7400      ; 32 * 8 = 256B
 
 section .rodata
-msg_banner: db "=== llm.asm SM61 Smoke Test: k_quant_q8_1_vec + k_rmsnorm_q8_1 ===", 10, 0
+msg_banner: db "=== llm.asm SM61 Regression Test: k_quant_q8_1_vec + k_rmsnorm_q8_1 ===", 10, 0
 msg_initok: db "[OK] Quadro P2000 online", 10, 0
 msg_initfl: db "[FAIL] gpu_init failed", 10, 0
 msg_preg:   db "[FAIL] SET_PROGRAM_REGION failed", 10, 0
 msg_tout1:  db "[FAIL] QMD1 (quant_q8_1_vec) timed out", 10, 0
 msg_tout2:  db "[FAIL] QMD2 (rmsnorm_q8_1) timed out", 10, 0
-msg_pass:   db "[PASS] k_quant_q8_1_vec + k_rmsnorm_q8_1 passed!", 10, 0
+msg_pass:   db "[PASS] k_quant_q8_1_vec + k_rmsnorm_q8_1 passed (non-constant pattern)!", 10, 0
 msg_fxq:    db "[FAIL] xq mismatch: got=", 0
 msg_fdx:    db "[FAIL] xds.d mismatch: got=", 0
 msg_fsx:    db "[FAIL] xds.s_x8 mismatch: got=", 0
@@ -89,6 +93,88 @@ rn_end:
 section .text
 global _start
 
+; Fill rdi with ecx floats repeating [2.0 (x8), -2.0 (x8), 0.0 (x8), 1.0 (x8)]
+fill_pattern:
+    xor     r8d, r8d
+.lp:
+    mov     eax, r8d
+    and     eax, 24
+    cmp     eax, 0
+    je      .v2
+    cmp     eax, 8
+    je      .vm2
+    cmp     eax, 16
+    je      .v0
+    mov     edx, F32_ONE
+    jmp     .st
+.v2:
+    mov     edx, F32_TWO
+    jmp     .st
+.vm2:
+    mov     edx, F32_NEG_TWO
+    jmp     .st
+.v0:
+    mov     edx, F32_ZERO
+.st:
+    mov     [rdi + r8*4], edx
+    inc     r8d
+    cmp     r8d, ecx
+    jb      .lp
+    ret
+
+; Compute Q8_PAIR_OFFSET(idx=edi) -> eax
+q8_pair_offset:
+    mov     eax, edi
+    and     eax, 0xffffffc3
+    mov     edx, edi
+    shr     edx, 3
+    and     edx, 4
+    add     eax, edx
+    mov     edx, edi
+    and     edx, 0x1c
+    shl     edx, 1
+    add     eax, edx
+    ret
+
+; Verify xq buffer rsi has ecx elements matching expected {127, -127, 0, 64} under Q8_PAIR_OFFSET
+; Returns 0 on success, or offending byte in eax (ZF=0)
+check_xq_pattern:
+    xor     edi, edi
+.lp:
+    call    q8_pair_offset
+    movsx   r9d, byte [rsi + rax]
+    mov     edx, edi
+    and     edx, 24
+    cmp     edx, 0
+    je      .e127
+    cmp     edx, 8
+    je      .em127
+    cmp     edx, 16
+    je      .e0
+    mov     r10d, 64
+    jmp     .cmp
+.e127:
+    mov     r10d, 127
+    jmp     .cmp
+.em127:
+    mov     r10d, -127
+    jmp     .cmp
+.e0:
+    xor     r10d, r10d
+.cmp:
+    cmp     r9d, r10d
+    jne     .bad
+    inc     edi
+    cmp     edi, ecx
+    jb      .lp
+    xor     eax, eax
+    ret
+.bad:
+    mov     eax, r9d
+    or      r10d, 1
+    test    r10d, r10d
+    ret
+
 _start:
     lea     rdi, [rel msg_banner]
     call    sys_write_str
@@ -96,7 +182,7 @@ _start:
     xor     edi, edi
     call    gpu_init
     test    eax, eax
-    jnz     .fail_init
+    jnz     fail_init
 
     lea     rdi, [rel msg_initok]
     call    sys_write_str
@@ -121,7 +207,7 @@ _start:
     mov     rdi, r12
     call    gpu_set_program_region
     test    rax, rax
-    jnz     .fail_preg
+    jnz     fail_preg
 
     ; Allocate 64KB low-VA Sysmem
     mov     rdi, 0x10000
@@ -129,11 +215,10 @@ _start:
     call    gpu_alloc
     mov     r13, rax
 
-    ; Init QMD1 buffers: x=1.0f, zero xq/xds
+    ; Init QMD1 buffers: non-constant pattern, zero xq/xds
     lea     rdi, [r13 + OFF_Q_X]
     mov     ecx, Q_K
-    mov     eax, F32_ONE
-    rep     stosd
+    call    fill_pattern
     lea     rdi, [r13 + OFF_Q_XQ]
     xor     eax, eax
     mov     ecx, (Q_K / 4)
@@ -142,14 +227,13 @@ _start:
     mov     ecx, (Q_BLKS * 2)
     rep     stosd
 
-    ; Init QMD2 buffers: in=2.0f, w=1.0f, zero out/xq/xds
+    ; Init QMD2 buffers: in=pattern (rms=1.5 exact), w=1.5f, zero out/xq/xds
     lea     rdi, [r13 + OFF_RN_IN]
     mov     ecx, RN_DIM
-    mov     eax, F32_TWO
-    rep     stosd
+    call    fill_pattern
     lea     rdi, [r13 + OFF_RN_W]
     mov     ecx, RN_DIM
-    mov     eax, F32_ONE
+    mov     eax, F32_1_5
     rep     stosd
     lea     rdi, [r13 + OFF_RN_OUT]
     xor     eax, eax
@@ -226,28 +310,23 @@ _start:
     mov     edx, 3000
     call    gpu_wait_u64
     test    eax, eax
-    jnz     .fail_tout1
+    jnz     fail_tout1
 
-    ; Verify QMD1 xq == 127 and xds == {~1/127, 4.0f}
-    xor     ecx, ecx
-.chk_q_xq:
-    movzx   eax, byte [r13 + OFF_Q_XQ + rcx]
-    cmp     al, 127
-    jne     .fail_xq
-    inc     ecx
-    cmp     ecx, Q_K
-    jb      .chk_q_xq
+    lea     rsi, [r13 + OFF_Q_XQ]
+    mov     ecx, Q_K
+    call    check_xq_pattern
+    jnz     fail_xq
 
     xor     ecx, ecx
 .chk_q_xds:
     mov     eax, [r13 + OFF_Q_XDS + rcx*8]
     cmp     eax, DX_MIN
-    jb      .fail_dx
+    jb      fail_dx
     cmp     eax, DX_MAX
-    ja      .fail_dx
+    ja      fail_dx
     mov     eax, [r13 + OFF_Q_XDS + rcx*8 + 4]
-    cmp     eax, F32_FOUR
-    jne     .fail_sx
+    cmp     eax, F32_ONE
+    jne     fail_sx
     inc     ecx
     cmp     ecx, Q_BLKS
     jb      .chk_q_xds
@@ -322,37 +401,41 @@ _start:
     mov     edx, 3000
     call    gpu_wait_u64
     test    eax, eax
-    jnz     .fail_tout2
+    jnz     fail_tout2
 
-    ; Verify QMD2 out_xb == 1.0f exact, xq == 127, xds == {~1/127, 4.0f}
+    ; Verify QMD2 out_xb == input pattern within 2 ULPs (rsqrt.approx.ftz.f32)
     xor     ecx, ecx
 .chk_rn_out:
     mov     eax, [r13 + OFF_RN_OUT + rcx*4]
-    cmp     eax, F32_ONE
-    jne     .fail_out
+    mov     edx, [r13 + OFF_RN_IN + rcx*4]
+    cmp     eax, edx
+    je      .rn_out_ok
+    sub     eax, edx
+    jns     .rn_out_abs
+    neg     eax
+.rn_out_abs:
+    cmp     eax, 2
+    ja      fail_out
+.rn_out_ok:
     inc     ecx
     cmp     ecx, RN_DIM
     jb      .chk_rn_out
 
-    xor     ecx, ecx
-.chk_rn_xq:
-    movzx   eax, byte [r13 + OFF_RN_XQ + rcx]
-    cmp     al, 127
-    jne     .fail_xq
-    inc     ecx
-    cmp     ecx, RN_DIM
-    jb      .chk_rn_xq
+    lea     rsi, [r13 + OFF_RN_XQ]
+    mov     ecx, RN_DIM
+    call    check_xq_pattern
+    jnz     fail_xq
 
     xor     ecx, ecx
 .chk_rn_xds:
     mov     eax, [r13 + OFF_RN_XDS + rcx*8]
     cmp     eax, DX_MIN
-    jb      .fail_dx
+    jb      fail_dx
     cmp     eax, DX_MAX
-    ja      .fail_dx
+    ja      fail_dx
     mov     eax, [r13 + OFF_RN_XDS + rcx*8 + 4]
-    cmp     eax, F32_FOUR
-    jne     .fail_sx
+    cmp     eax, F32_ONE
+    jne     fail_sx
     inc     ecx
     cmp     ecx, RN_BLKS
     jb      .chk_rn_xds
@@ -363,16 +446,16 @@ _start:
     mov     eax, 60
     syscall
 
-.fail_xq:
+fail_xq:
     push    rax
     lea     rdi, [rel msg_fxq]
     call    sys_write_str
     pop     rdi
-    call    sys_print_u64
+    call    sys_print_hex64
     lea     rdi, [rel msg_nl]
     call    sys_write_str
-    jmp     .exit1
-.fail_dx:
+    jmp     exit1
+fail_dx:
     push    rax
     lea     rdi, [rel msg_fdx]
     call    sys_write_str
@@ -380,8 +463,8 @@ _start:
     call    sys_print_hex64
     lea     rdi, [rel msg_nl]
     call    sys_write_str
-    jmp     .exit1
-.fail_sx:
+    jmp     exit1
+fail_sx:
     push    rax
     lea     rdi, [rel msg_fsx]
     call    sys_write_str
@@ -389,8 +472,8 @@ _start:
     call    sys_print_hex64
     lea     rdi, [rel msg_nl]
     call    sys_write_str
-    jmp     .exit1
-.fail_out:
+    jmp     exit1
+fail_out:
     push    rax
     lea     rdi, [rel msg_fout]
     call    sys_write_str
@@ -398,23 +481,23 @@ _start:
     call    sys_print_hex64
     lea     rdi, [rel msg_nl]
     call    sys_write_str
-    jmp     .exit1
-.fail_init:
+    jmp     exit1
+fail_init:
     lea     rdi, [rel msg_initfl]
     call    sys_write_str
-    jmp     .exit1
-.fail_preg:
+    jmp     exit1
+fail_preg:
     lea     rdi, [rel msg_preg]
     call    sys_write_str
-    jmp     .exit1
-.fail_tout1:
+    jmp     exit1
+fail_tout1:
     lea     rdi, [rel msg_tout1]
     call    sys_write_str
-    jmp     .exit1
-.fail_tout2:
+    jmp     exit1
+fail_tout2:
     lea     rdi, [rel msg_tout2]
     call    sys_write_str
-.exit1:
+exit1:
     mov     edi, 1
     mov     eax, 60
     syscall
