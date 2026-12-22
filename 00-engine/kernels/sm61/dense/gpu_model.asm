@@ -994,8 +994,12 @@ bake_bp_gemm:
     mov     rdi, rbx
     mov     edx, 1                      ; grid_x patched to (B+63)>>6
     mov     rcx, 256
-    mov     r8d, 96
-    mov     r9d, 0x1400
+    mov     r8d, 64
+    cmp     eax, QCLASS_Q8
+    je      .kq_reg_ok
+    mov     r8d, 80
+.kq_reg_ok:
+    mov     r9d, 0x2800
     call    alloc_qmd_slot              ; rax = qmd, rdx = cbuf0
     lea     ecx, [r15d + 63]
     shr     ecx, 6                      ; static grid_y = (M+63)>>6
@@ -3549,7 +3553,7 @@ gpu_prefill_batch:
     cmp     word [r11 + bp_patch.flags], QCLASS_Q6K
     cmove   rsi, rax
     mov     edx, [rsp + 84]
-    mov     r8d, 0x1400
+    mov     r8d, 0x2800
     mov     r9d, (256 << 16) | QMDP_VERSION_V02_01
     lea     rax, [rel sass_kernels_start]
     sub     rsi, rax
@@ -3557,7 +3561,11 @@ gpu_prefill_batch:
     mov     ecx, [r11 + bp_patch.m_dim]
     add     ecx, 63
     shr     ecx, 6
-    mov     r10d, 96
+    mov     r10d, 64
+    cmp     word [r11 + bp_patch.flags], QCLASS_Q8
+    je      .pkq_reg_ok
+    mov     r10d, 80
+.pkq_reg_ok:
     call    patch_qmd_kernel
     jmp     .p_next
 

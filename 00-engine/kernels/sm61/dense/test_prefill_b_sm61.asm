@@ -501,8 +501,8 @@ _start:
     mov     edx, 2                      ; ceil(65/64) = 2
     mov     ecx, 1                      ; ceil(64/64) = 1
     mov     r8d, 256
-    mov     r9d, 96
-    mov     r10d, 0x1400
+    mov     r9d, 64
+    mov     r10d, 0x2800
     call    setup_qmd
     lea     rdx, [r13 + OFF_CBUF]
     lea     rax, [r13 + OFF_Y]
@@ -600,8 +600,8 @@ _start:
     mov     edx, 1
     mov     ecx, 1
     mov     r8d, 256
-    mov     r9d, 96
-    mov     r10d, 0x1400
+    mov     r9d, 80
+    mov     r10d, 0x2800
     call    setup_qmd
     lea     rdx, [r13 + OFF_CBUF]
     lea     rax, [r13 + OFF_Y]
@@ -671,8 +671,8 @@ _start:
     mov     edx, 1
     mov     ecx, 1
     mov     r8d, 256
-    mov     r9d, 96
-    mov     r10d, 0x1400
+    mov     r9d, 80
+    mov     r10d, 0x2800
     call    setup_qmd
     lea     rdx, [r13 + OFF_CBUF]
     lea     rax, [r13 + OFF_Y]

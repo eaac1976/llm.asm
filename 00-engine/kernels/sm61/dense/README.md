@@ -13,17 +13,19 @@ working end-to-end on Pascal hardware with **batched prefill enabled by default*
   - `Qwen3-4B-Q4_K_M` (`2.32 GiB`, `--max-seq 1024`, `311-QMD` graph): `llama-tokenize` `7/7`, incremental 3-turn KV chat `3/3` (`7349`), `--kv-fp16` `"The capital of France is **Paris**."` (pre-existing close logit tie under `--kv-fp32 --pp-serial`: `'**Paris**'` vs `'Paris'`).
 - **Performance vs `llama.cpp` (`cbaade7`, CUDA 12.4, `-ctk f16 -ctv f16`, `193 MiB` binaries vs `205 KiB` static zero-libc `build/asm-llm-gpu`):**
 
-| Model | Test | Serial `asm-llm-gpu` | Batched `asm-llm-gpu` | Speedup | `llama-bench` | Ratio vs `llama.cpp` |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `Qwen3-0.6B-Q4_K_M` | `pp64` | `145.41 tok/s` | **`1,039.28 tok/s`** | **7.15×** | `1,690.08 ± 82.57` | `0.61×` |
-| `Qwen3-0.6B-Q4_K_M` | `pp256` | — | **`1,123.62 tok/s`** | — | `2,181.85 ± 3.32` | `0.51×` |
-| `Qwen3-0.6B-Q4_K_M` | `tg128` | `106.86 tok/s` | **`105.42 tok/s`** | — | `115.09 ± 0.90` | `0.92×` |
-| `Qwen3-0.6B-Q8_0` | `pp64` | `142.98 tok/s` | **`1,005.18 tok/s`** | **7.03×** | `1,963.43 ± 2.96` | `0.51×` |
-| `Qwen3-0.6B-Q8_0` | `pp256` | — | **`1,216.07 tok/s`** | — | `2,560.60 ± 36.70` | `0.47×` |
-| `Qwen3-0.6B-Q8_0` | `tg128` | `110.33 tok/s` | **`108.41 tok/s`** | — | `81.10 ± 0.04` | **`1.34×`** |
-| `Qwen3-4B-Q4_K_M` | `pp64` | `21.21 tok/s` | **`141.72 tok/s`** | **6.68×** | `331.22 ± 6.85` | `0.43×` |
-| `Qwen3-4B-Q4_K_M` | `pp256` | — | **`162.68 tok/s`** | — | `366.93 ± 4.39` | `0.44×` |
-| `Qwen3-4B-Q4_K_M` | `tg128` | `19.05 tok/s` | **`18.91 tok/s`** | — | `22.33 ± 0.72` | `0.85×` |
+| Model | Test | Serial `asm-llm-gpu` | Batched v1 | **Batched v3** | Speedup vs Serial | `llama-bench` | Ratio vs `llama.cpp` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Qwen3-0.6B-Q4_K_M` | `pp64` | `145.41 tok/s` | `1,039.28` | **`1,850.52 tok/s`** | **12.7×** | `1,690.08 ± 82.57` | **`1.09×`** |
+| `Qwen3-0.6B-Q4_K_M` | `pp256` | — | `1,123.62` | **`1,888.87 tok/s`** | — | `2,181.85 ± 3.32` | `0.87×` |
+| `Qwen3-0.6B-Q4_K_M` | `tg128` | `106.86 tok/s` | `105.42` | **`105.42 tok/s`** | — | `115.09 ± 0.90` | `0.92×` |
+| `Qwen3-0.6B-Q8_0` | `pp64` | `142.98 tok/s` | `1,005.18` | **`1,920.93 tok/s`** | **13.4×** | `1,963.43 ± 2.96` | `0.98×` |
+| `Qwen3-0.6B-Q8_0` | `pp256` | — | `1,216.07` | **`2,105.38 tok/s`** | — | `2,560.60 ± 36.70` | `0.82×` |
+| `Qwen3-0.6B-Q8_0` | `tg128` | `110.33 tok/s` | `108.41` | **`108.41 tok/s`** | — | `81.10 ± 0.04` | **`1.34×`** |
+| `Qwen3-4B-Q4_K_M` | `pp64` | `21.21 tok/s` | `141.72` | **`286.85 tok/s`** | **13.5×** | `331.22 ± 6.85` | `0.87×` |
+| `Qwen3-4B-Q4_K_M` | `pp256` | — | `162.68` | **`319.94 tok/s`** | — | `366.93 ± 4.39` | `0.87×` |
+| `Qwen3-4B-Q4_K_M` | `tg128` | `19.05 tok/s` | `18.91` | **`18.91 tok/s`** | — | `22.33 ± 0.72` | `0.85×` |
+
+(Batched v3 uses double-buffered `10 KiB` SMEM, `1 bar.sync`/tile, `1-row/4-thr` `ld.global.v2.u32` software-pipelined prefetch overlapped with `128` `dp4a.s32.s32` ops, hoisted `Q4_K` zero-point flush, `.maxnreg 64` for `Q8_0` (`4` CTAs/SM) and `.maxnreg 80` for `Q4_K`/`Q6_K` (`3` CTAs/SM), with `0` spills and `0 c[0x2]`.)
 
 - `make test-sass`: **47/47** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** enforced automatically).
 - `nvdisasm -b SM61` decodes the full `kernels_sm61.o` pack cleanly.
