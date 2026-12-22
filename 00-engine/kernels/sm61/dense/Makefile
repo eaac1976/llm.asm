@@ -21,7 +21,7 @@ OBJS := \
 	$(BUILD)/pretok.o \
 	$(BUILD)/math.o
 
-.PHONY: all clean audit test-hello test-sass test-gguf-cpu test-sampling
+.PHONY: all clean audit test-hello test-sass test-gguf-cpu test-sampling test-q8 test-kquant test-gqa
 
 all: $(BUILD)/asm-llm-gpu
 
@@ -136,3 +136,18 @@ test-tier2: $(BUILD)/nvrm.o | $(BUILD)
 	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_tier2_sm61.o test_tier2_sm61.asm
 	$(LD) $(LDFLAGS) -o $(BUILD)/test_tier2_sm61 $(BUILD)/nvrm.o $(BUILD)/test_tier2_sm61.o
 	$(BUILD)/test_tier2_sm61
+
+test-q8: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_q8_sm61.o test_q8_sm61.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_q8_sm61 $(BUILD)/nvrm.o $(BUILD)/test_q8_sm61.o
+	$(BUILD)/test_q8_sm61
+
+test-kquant: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_kquant_sm61.o test_kquant_sm61.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_kquant_sm61 $(BUILD)/nvrm.o $(BUILD)/test_kquant_sm61.o
+	$(BUILD)/test_kquant_sm61
+
+test-gqa: $(BUILD)/nvrm.o | $(BUILD)
+	$(NASM) $(NASMFLAGS) -o $(BUILD)/test_gqa_sm61.o test_gqa_sm61.asm
+	$(LD) $(LDFLAGS) -o $(BUILD)/test_gqa_sm61 $(BUILD)/nvrm.o $(BUILD)/test_gqa_sm61.o
+	$(BUILD)/test_gqa_sm61
