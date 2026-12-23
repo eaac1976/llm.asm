@@ -838,7 +838,7 @@ bake_decode_matvec:
     jnz     .q8_1w
     lea     rsi, [rel k_matvec_q8_0_4w]
     mov     edx, r15d                   ; grid_x = M
-    mov     r8d, 40
+    mov     r8d, 32
     jmp     .do_alloc
 .q8_1w:
     lea     rsi, [rel k_matvec_q8_0]
@@ -847,7 +847,7 @@ bake_decode_matvec:
     cmovnz  rsi, rax
     lea     edx, [r15d + 3]
     shr     edx, 2                      ; grid_x = (M+3)/4
-    mov     r8d, 40
+    mov     r8d, 32
     jmp     .do_alloc
 
 .sel_q4k:
@@ -2014,7 +2014,7 @@ gpu_model_init:
     lea     rdx, [r14 + 3]
     shr     rdx, 2
     mov     rcx, 128
-    mov     r8d, 40
+    mov     r8d, 32
     mov     r9d, 0x1200
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_Q]
@@ -2162,7 +2162,7 @@ gpu_model_init:
 .k_fused_qk_rope_gqa_selected:
     mov     rdx, [rbx + CTX_N_HEADS]
     mov     rcx, 512
-    mov     r8d, 48
+    mov     r8d, 32
     mov     r9d, 0x2800
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_ATT_OUT]
@@ -2259,7 +2259,7 @@ gpu_model_init:
     lea     rdx, [r14 + 3]
     shr     rdx, 2
     mov     rcx, 128
-    mov     r8d, 48
+    mov     r8d, 32
     mov     r9d, 0x1200
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_GATE]
@@ -2308,7 +2308,7 @@ gpu_model_init:
     lea     rdx, [r14 + 7]
     shr     rdx, 3
     mov     rcx, 256
-    mov     r8d, 64
+    mov     r8d, 32
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_GATE]
@@ -2340,7 +2340,7 @@ gpu_model_init:
     lea     rdx, [r14 + 3]
     shr     rdx, 2
     mov     rcx, 128
-    mov     r8d, 48
+    mov     r8d, 32
     mov     r9d, 0x1200
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_GATE]
