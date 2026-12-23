@@ -301,6 +301,12 @@ k_gemm_dp4a_q5_k_gguf equ k_gemm_dp4a_q5_k_gguf_sm61
 %include "ptx/k_gemm_dp4a_q6_k_gguf.inc"
 global k_gemm_dp4a_q6_k_gguf
 k_gemm_dp4a_q6_k_gguf equ k_gemm_dp4a_q6_k_gguf_sm61
+%include "ptx/k_gemm_dp4a_q4_k_128x64_gguf.inc"
+global k_gemm_dp4a_q4_k_128x64_gguf
+k_gemm_dp4a_q4_k_128x64_gguf equ k_gemm_dp4a_q4_k_128x64_gguf_sm61
+%include "ptx/k_gemm_dp4a_q5_k_128x64_gguf.inc"
+global k_gemm_dp4a_q5_k_128x64_gguf
+k_gemm_dp4a_q5_k_128x64_gguf equ k_gemm_dp4a_q5_k_128x64_gguf_sm61
 
 %include "ptx/k_vit_ln_bias.inc"
 global k_vit_ln_bias

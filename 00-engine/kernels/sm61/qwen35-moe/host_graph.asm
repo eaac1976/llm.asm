@@ -2796,6 +2796,18 @@ sm61_dp4a_gemm:
     jmp .ret1
 .q5k:
     mov eax,[rbx+tensor.n]
+    test eax,127
+    jnz .q5k_64
+    cmp qword [batch],64
+    jb .q5k_64
+    shr eax,7
+    mov [grid_y],eax
+    mov dword [k_regs],128
+    mov dword [k_shmem],15360
+    mov edi,k_gemm_dp4a_q5_k_128x64_gguf
+    call launch_ex
+    jmp .ret1
+.q5k_64:
     shr eax,6
     mov [grid_y],eax
     mov dword [k_regs],96
@@ -2805,6 +2817,18 @@ sm61_dp4a_gemm:
     jmp .ret1
 .q4k:
     mov eax,[rbx+tensor.n]
+    test eax,127
+    jnz .q4k_64
+    cmp qword [batch],64
+    jb .q4k_64
+    shr eax,7
+    mov [grid_y],eax
+    mov dword [k_regs],128
+    mov dword [k_shmem],15360
+    mov edi,k_gemm_dp4a_q4_k_128x64_gguf
+    call launch_ex
+    jmp .ret1
+.q4k_64:
     shr eax,6
     mov [grid_y],eax
     mov dword [k_regs],80
