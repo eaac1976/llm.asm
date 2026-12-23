@@ -94,7 +94,9 @@ SM61_KERNEL rmsnorm_quant_q8_batch
 SM61_KERNEL quant_q8_batch
 SM61_KERNEL swiglu_quant_q8_batch
 SM61_KERNEL gemm_dp4a_q8_0
+SM61_KERNEL gemm_dp4a_q8_0_128x64
 SM61_KERNEL gemm_dp4a_q4_k
+SM61_KERNEL gemm_dp4a_q4_k_128x64
 SM61_KERNEL gemm_dp4a_q6_k
 
 ; --- Unported prefill / SM86-compat EXIT-only stubs ---

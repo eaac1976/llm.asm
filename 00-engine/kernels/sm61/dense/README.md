@@ -1,8 +1,8 @@
 # Pascal `SM61` (`GP10x` / Quadro P2000) bring-up
 
 This directory starts as a copy of the [Volta SM70 engine](../../sm70/dense/README.md).
-The driver layer, all **47 real SM61 decode + batched-prefill kernels**
-(including tiled `DP4A` GEMMs for `Q8_0`, `Q4_K`, and `Q6_K`), `QMDv02_01` launch
+The driver layer, all **49 real SM61 decode + batched-prefill kernels**
+(including tiled `DP4A` GEMMs for `Q8_0`, `Q4_K`, and `Q6_K`, plus `128×64×32` `Q8_0`/`Q4_K` tiles), `QMDv02_01` launch
 wiring in `gpu_model.asm`, and the Linux-static `asm-llm-gpu` binary are now
 working end-to-end on Pascal hardware with **batched prefill enabled by default**.
 
@@ -15,19 +15,19 @@ working end-to-end on Pascal hardware with **batched prefill enabled by default*
 
 | Model | Test | Serial `asm-llm-gpu` | Batched v1 | **Batched v3** | Speedup vs Serial | `llama-bench` | Ratio vs `llama.cpp` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Qwen3-0.6B-Q4_K_M` | `pp64` | `145.41 tok/s` | `1,039.28` | **`1,859.35 tok/s`** | **12.8×** | `1,690.08 ± 82.57` | **`1.10×`** |
-| `Qwen3-0.6B-Q4_K_M` | `pp256` | — | `1,123.62` | **`1,895.21 tok/s`** | — | `2,181.85 ± 3.32` | `0.87×` |
+| `Qwen3-0.6B-Q4_K_M` | `pp64` | `145.41 tok/s` | `1,039.28` | **`1,918.56 tok/s`** | **13.2×** | `1,690.08 ± 82.57` | **`1.14×`** |
+| `Qwen3-0.6B-Q4_K_M` | `pp256` | — | `1,123.62` | **`1,942.41 tok/s`** | — | `2,181.85 ± 3.32` | `0.89×` |
 | `Qwen3-0.6B-Q4_K_M` | `tg128` | `106.86 tok/s` | `105.42` | **`130.70 tok/s`** | — | `115.09 ± 0.90` | **`1.14×`** |
-| `Qwen3-0.6B-Q8_0` | `pp64` | `142.98 tok/s` | `1,005.18` | **`1,952.35 tok/s`** | **13.7×** | `1,963.43 ± 2.96` | `0.99×` |
-| `Qwen3-0.6B-Q8_0` | `pp256` | — | `1,216.07` | **`2,106.14 tok/s`** | — | `2,560.60 ± 36.70` | `0.82×` |
+| `Qwen3-0.6B-Q8_0` | `pp64` | `142.98 tok/s` | `1,005.18` | **`1,953.84 tok/s`** | **13.7×** | `1,963.43 ± 2.96` | **`1.00×`** |
+| `Qwen3-0.6B-Q8_0` | `pp256` | — | `1,216.07` | **`2,116.08 tok/s`** | — | `2,560.60 ± 36.70` | `0.83×` |
 | `Qwen3-0.6B-Q8_0` | `tg128` | `110.33 tok/s` | `108.41` | **`112.11 tok/s`** | — | `81.10 ± 0.04` | **`1.38×`** |
-| `Qwen3-4B-Q4_K_M` | `pp64` | `21.21 tok/s` | `141.72` | **`286.21 tok/s`** | **13.5×** | `331.22 ± 6.85` | `0.86×` |
-| `Qwen3-4B-Q4_K_M` | `pp256` | — | `162.68` | **`319.94 tok/s`** | — | `366.93 ± 4.39` | `0.87×` |
+| `Qwen3-4B-Q4_K_M` | `pp64` | `21.21 tok/s` | `141.72` | **`293.34 tok/s`** | **13.8×** | `331.22 ± 6.85` | `0.89×` |
+| `Qwen3-4B-Q4_K_M` | `pp256` | — | `162.68` | **`334.98 tok/s`** | — | `366.93 ± 4.39` | **`0.91×`** |
 | `Qwen3-4B-Q4_K_M` | `tg128` | `19.05 tok/s` | `18.91` | **`24.29 tok/s`** | — | `22.33 ± 0.72` | **`1.09×`** |
 
-(Batched v3 uses double-buffered `10 KiB` SMEM, `1 bar.sync`/tile, `1-row/4-thr` `ld.global.v2.u32` software-pipelined prefetch overlapped with `128` `dp4a.s32.s32` ops, hoisted `Q4_K` zero-point flush, `.maxnreg 64` for `Q8_0` (`4` CTAs/SM) and `.maxnreg 80` for `Q4_K`/`Q6_K` (`3` CTAs/SM), with `0` spills and `0 c[0x2]`. On a Quadro P2000 (6 SMs, 128-bit GDDR5 @ 3004 MHz = `96.1 GB/s` peak, `86.1 GB/s` achieved `uint4` read), decode optimizations (3-round alternating paired A/B tests, `0 Xid`) beat `llama.cpp` on **all three models**: `861647a` lowered over-reserved decode QMD regs (`+11.68%` `0.6B-Q4_K_M`, `+3.32%` `0.6B-Q8_0`, `+10.78%` `4B-Q4_K_M`); `cd527a0` matched prefill/norm QMD regs (`+0.0%–0.62%`); `f4c4f9a` lowered `matvec_q4_k_q8_1_4w` to `.maxnreg 32` (`4B`: `+1.22%`, `0.6B`: `-0.69%`); and the latest 2×-unroll/prefetch pass (`matvec_swiglu_q4_k_q8_1` `u2` @ 40 regs: `56.8→73.5 GB/s`, `matvec_q6_k_q8_1` `p2` @ 46 regs: `52.1→59.2 GB/s`, `matvec_q6_k_q8_1_4w` `p2` @ 45 regs: `51.2→57.7 GB/s`, plus routing `4B Q+K 5120×2560` from `4w→1w`: `49.3→65.4 GB/s`) boosted `0.6B-Q4_K_M` `tg128` **`123.58→130.70 tok/s` (`+5.76%`, `1.14×` `llama.cpp`)** and `4B-Q4_K_M` `tg128` **`21.34→24.29 tok/s` (`+13.84%`, `1.09×` `llama.cpp`)** (~`60.5 GB/s` effective). A 64-reg zero-spill `gemm_dp4a_{q4_k,q6_k}` variant using `st_after_ld` + `LDS.64` was tested and **reverted** (`-1.9%` to `-4.3%`).)
+(Batched v3 uses double-buffered `10 KiB` SMEM, `1 bar.sync`/tile, `1-row/4-thr` `ld.global.v2.u32` software-pipelined prefetch overlapped with `128` `dp4a.s32.s32` ops, hoisted `Q4_K` zero-point flush, `.maxnreg 64` for `Q8_0` (`4` CTAs/SM) and `.maxnreg 80` for `Q4_K`/`Q6_K` (`3` CTAs/SM), with `0` spills and `0 c[0x2]`. Added `128×64×32` (`8×4` 2-pass, `256` thr, `15 KiB` double-buffered SMEM, `128` regs, `2` CTAs/SM, `0` spills, `0 c[0x2]`) for `Q8_0` (`B >= 128`) and `Q4_K` (`(B >= 128 && M >= 4096) || M >= 6144`): 3-round paired A/B (`0 Xid`) gained **`+2.65%` `pp64` / `+2.45%` `pp256`** on `0.6B-Q4_K_M`, **`+0.41%` `pp256`** on `0.6B-Q8_0`, and **`+2.93%` `pp64` / `+4.68%` `pp256`** on `4B-Q4_K_M` (`Q6_K` stays `64×64`). On a Quadro P2000 (6 SMs, 128-bit GDDR5 @ 3004 MHz = `96.1 GB/s` peak, `86.1 GB/s` achieved `uint4` read), decode optimizations (3-round alternating paired A/B tests, `0 Xid`) beat `llama.cpp` on **all three models**: `861647a` lowered over-reserved decode QMD regs (`+11.68%` `0.6B-Q4_K_M`, `+3.32%` `0.6B-Q8_0`, `+10.78%` `4B-Q4_K_M`); `cd527a0` matched prefill/norm QMD regs (`+0.0%–0.62%`); `f4c4f9a` lowered `matvec_q4_k_q8_1_4w` to `.maxnreg 32` (`4B`: `+1.22%`, `0.6B`: `-0.69%`); and `539981d` added 2×-unroll/prefetch decode (`matvec_swiglu_q4_k_q8_1` `u2` @ 40 regs: `56.8→73.5 GB/s`, `matvec_q6_k_q8_1` `p2` @ 46 regs: `52.1→59.2 GB/s`, `matvec_q6_k_q8_1_4w` `p2` @ 45 regs: `51.2→57.7 GB/s`, plus routing `4B Q+K 5120×2560` from `4w→1w`: `49.3→65.4 GB/s`) for `0.6B-Q4_K_M` `tg128` **`123.58→130.70 tok/s` (`+5.76%`, `1.14×` `llama.cpp`)** and `4B-Q4_K_M` `tg128` **`21.34→24.29 tok/s` (`+13.84%`, `1.09×` `llama.cpp`)** (~`60.5 GB/s` effective). A 64-reg zero-spill `gemm_dp4a_{q4_k,q6_k}` variant using `st_after_ld` + `LDS.64` was tested and **reverted** (`-1.9%` to `-4.3%`).)
 
-- `make test-sass`: **47/47** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** enforced automatically).
+- `make test-sass`: **49/49** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** enforced automatically).
 - `nvdisasm -b SM61` decodes the full `kernels_sm61.o` pack cleanly.
 - Hardware smoke tests pass with zero Xids: `test-hello`, `test-copy-last-x`, `test-rmsnorm`, `test-swiglu`, `test-swiglu-f16`, `test-argmax`, `test-tier1`, `test-tier2`, `test-q8`, `test-kquant`, `test-gqa`, `test-decode-extra`, `test-prefill-a`, `test-prefill-b`.
 - `build/asm-llm-gpu` (`205 KiB` static zero-libc ELF, `GNU_STACK RW`, no `INTERP`).

@@ -18,7 +18,7 @@ extern k_embed_q4_k, k_embed_q6_k
 extern k_matvec_q4_k, k_matvec_q4_k_4w, k_matvec_swiglu_q4_k
 extern k_matvec_q6_k, k_matvec_q6_k_4w
 extern k_gemm_q8_0_hmma_sm70, k_gemm_q4_k_hmma_sm86, k_gemm_q6_k_hmma_sm86
-extern k_gemm_dp4a_q8_0, k_gemm_dp4a_q4_k, k_gemm_dp4a_q6_k
+extern k_gemm_dp4a_q8_0, k_gemm_dp4a_q8_0_128x64, k_gemm_dp4a_q4_k, k_gemm_dp4a_q4_k_128x64, k_gemm_dp4a_q6_k
 extern k_gemm_q4_k_hmma_64x128, k_gemm_q6_k_hmma_64x128
 extern k_swiglu_batch_outf16
 extern k_quant_q8_1_vec, k_rmsnorm_q8_1
@@ -3548,27 +3548,55 @@ gpu_prefill_batch:
     jmp     .p_next
 
 .p_gemm_kq:
+    mov     ecx, [r11 + bp_patch.m_dim]
+    movzx   eax, word [r11 + bp_patch.flags]
+    cmp     eax, QCLASS_Q6K
+    je      .pkq_q6_64
+    cmp     eax, QCLASS_Q4K
+    je      .pkq_q4
+    ; Q8_0: use 128x64 when B >= 128 (keeps pp64 on 64x64)
+    cmp     qword [rsp + 56], 128
+    jae     .pkq_q8_128
     lea     rsi, [rel k_gemm_dp4a_q8_0]
-    lea     rax, [rel k_gemm_dp4a_q4_k]
-    cmp     word [r11 + bp_patch.flags], QCLASS_Q4K
-    cmove   rsi, rax
-    lea     rax, [rel k_gemm_dp4a_q6_k]
-    cmp     word [r11 + bp_patch.flags], QCLASS_Q6K
-    cmove   rsi, rax
-    mov     edx, [rsp + 84]
+    mov     r10d, 64
+    jmp     .pkq_64
+.pkq_q8_128:
+    lea     rsi, [rel k_gemm_dp4a_q8_0_128x64]
+    jmp     .pkq_128
+.pkq_q4:
+    ; Q4_K: use 128x64 when (B >= 128 && M >= 4096) or M >= 6144
+    cmp     ecx, 6144
+    jae     .pkq_q4_128
+    cmp     qword [rsp + 56], 128
+    jb      .pkq_q4_64
+    cmp     ecx, 4096
+    jae     .pkq_q4_128
+.pkq_q4_64:
+    lea     rsi, [rel k_gemm_dp4a_q4_k]
+    mov     r10d, 80
+    jmp     .pkq_64
+.pkq_q4_128:
+    lea     rsi, [rel k_gemm_dp4a_q4_k_128x64]
+    jmp     .pkq_128
+.pkq_q6_64:
+    lea     rsi, [rel k_gemm_dp4a_q6_k]
+    mov     r10d, 80
+.pkq_64:
     mov     r8d, 0x2800
+    add     ecx, 63
+    shr     ecx, 6
+    jmp     .pkq_patch
+.pkq_128:
+    mov     r8d, 0x3c00
+    mov     r10d, 128
+    add     ecx, 127
+    shr     ecx, 7
+.pkq_patch:
+    mov     edx, [rsp + 84]
     mov     r9d, (256 << 16) | QMDP_VERSION_V02_01
     lea     rax, [rel sass_kernels_start]
     sub     rsi, rax
     add     rsi, [rbx + GMOD_VRAM_CODE]
-    mov     ecx, [r11 + bp_patch.m_dim]
-    add     ecx, 63
-    shr     ecx, 6
-    mov     r10d, 64
-    cmp     word [r11 + bp_patch.flags], QCLASS_Q8
-    je      .pkq_reg_ok
-    mov     r10d, 80
-.pkq_reg_ok:
     call    patch_qmd_kernel
     jmp     .p_next
 
