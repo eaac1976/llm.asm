@@ -852,7 +852,7 @@ bake_decode_matvec:
 
 .sel_q4k:
     ; Split K across four warps for M <= 2048, or M <= 5120 when K >= 2048 (4B Q/O/Down).
-    ; QMD regs match ptxas output (q4k_4w=40, q4k_1w=32, q6k_4w=32, q6k_1w=32).
+    ; QMD regs match ptxas output (q4k_4w=32, q4k_1w=32, q6k_4w=32, q6k_1w=32).
     cmp     r15d, 2048
     jbe     .q4k_4w
     cmp     r15d, 5120
@@ -862,7 +862,7 @@ bake_decode_matvec:
 .q4k_4w:
     lea     rsi, [rel k_matvec_q4_k_q8_1_4w]
     mov     edx, r15d
-    mov     r8d, 40
+    mov     r8d, 32
     jmp     .do_alloc_kq
 .q4k_1w:
     lea     rsi, [rel k_matvec_q4_k_q8_1]

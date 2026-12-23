@@ -12,6 +12,7 @@
     .param .u32 add_res,
     .param .u64 xds_va
 )
+.maxnreg 32
 {
     .shared .align 16 .b8 smem[16];
     .reg .pred  %p<3>;
@@ -21,12 +22,10 @@
     .reg .f16   %h0, %h1;
     .reg .u64   %ybase, %wbase, %xqbase, %xdsbase, %boff, %pblk, %pqs, %pxq, %pxds, %py;
 
-    ld.param.u64 %ybase,   [y_va];
     ld.param.u64 %wbase,   [w_va];
     ld.param.u64 %xqbase,  [xq_va];
     ld.param.u32 %K,       [K];
     ld.param.u32 %rstride, [row_stride];
-    ld.param.u32 %add_res, [add_res];
     ld.param.u64 %xdsbase, [xds_va];
 
     mov.u32 %tidx, %tid.x;
@@ -35,7 +34,6 @@
     and.b32 %lane, %tidx, 31;
     shr.u32 %nblks, %K, 8;
     mov.f32 %acc, 0f00000000;
-    mov.u32 %mbias, 0x4b400000;
 
     setp.ge.u32 %p0, %warp, %nblks;
     @%p0 bra REDUCE;
@@ -151,6 +149,8 @@ REDUCE:
     add.f32 %w2, %w2, %w3;
     add.f32 %acc, %w0, %w2;
 
+    ld.param.u64 %ybase,   [y_va];
+    ld.param.u32 %add_res, [add_res];
     mul.wide.u32 %boff, %row, 4;
     add.u64 %py, %ybase, %boff;
     setp.eq.u32 %p2, %add_res, 0;
