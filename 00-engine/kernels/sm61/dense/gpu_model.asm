@@ -1067,7 +1067,7 @@ bake_bp_rmsnorm_q8:
     lea     rsi, [rel k_rmsnorm_quant_q8_batch]
     mov     rdx, 64
     mov     rcx, 256
-    mov     r8d, 40
+    mov     r8d, 24
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
@@ -1930,7 +1930,7 @@ gpu_model_init:
     lea     rsi, [rel k_rmsnorm]
     mov     rdx, 1
     mov     rcx, 256
-    mov     r8d, 40
+    mov     r8d, 24
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_XB]
@@ -1955,7 +1955,7 @@ gpu_model_init:
     add     edx, 1023
     shr     edx, 10
     mov     rcx, 1024
-    mov     r8d, 40
+    mov     r8d, 24
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_XB]
@@ -2691,7 +2691,7 @@ gpu_model_init:
     mov     rdx, [rbx + CTX_N_HEADS]
     add     rdx, [rbx + CTX_N_KV_HEADS]
     mov     rcx, 32
-    mov     r8d, 48
+    mov     r8d, 32
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PQKV]
@@ -2744,7 +2744,7 @@ gpu_model_init:
     div     dword [rel gqa_pair]
     mov     edx, eax
     mov     rcx, 256
-    mov     r8d, 64
+    mov     r8d, 40
     mov     r9d, 0x4000
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
@@ -2823,7 +2823,7 @@ gpu_model_init:
     lea     rsi, [rel k_swiglu_quant_q8_batch]
     mov     rdx, 64
     mov     rcx, 256
-    mov     r8d, 32
+    mov     r8d, 24
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
@@ -2941,7 +2941,7 @@ gpu_model_init:
     lea     rsi, [rel k_swiglu_quant_q8_batch]
     mov     rdx, 64
     mov     rcx, 256
-    mov     r8d, 32
+    mov     r8d, 24
     mov     r9d, 0
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
@@ -2971,7 +2971,7 @@ gpu_model_init:
     lea     rsi, [rel k_quant_q8_batch]
     mov     rdx, 64
     mov     rcx, 256
-    mov     r8d, 32
+    mov     r8d, 24
     mov     r9d, 0x400
     call    alloc_qmd_slot
     mov     rax, [rbp + GMOD_VA_PX_Q8]
