@@ -1,0 +1,97 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_attn_merge_stripes: block=256, grid=(nhead, batch, 1), regs<=32, shmem=0
+// Merges 8 partial online-softmax stripes from p_stripes (1056B/stripe) + interleaved sigmoid(gate).
+.visible .entry k_attn_merge_stripes(
+    .param .u64 p_sq,
+    .param .u64 p_kc,
+    .param .u64 p_vc,
+    .param .u64 p_sqkv,
+    .param .u64 p_out,
+    .param .u64 p_state,
+    .param .u32 p_nhead,
+    .param .u32 p_nkv,
+    .param .u32 p_gqash,
+    .param .f32 p_scale,
+    .param .u64 p_stripes
+)
+{
+    .reg .pred %p0;
+    .reg .b32 %tx, %qh, %b, %nhead, %idx, %s;
+    .reg .b64 %stripes, %rec, %sqkv, %out, %tmp64;
+    .reg .f32 %log2e, %nlog2e, %mmax, %ms, %ls, %w, %lacc, %oacc, %os, %invl, %g;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %qh, %ctaid.x;
+    mov.u32 %b, %ctaid.y;
+    ld.param.u32 %nhead, [p_nhead];
+    ld.param.u64 %stripes, [p_stripes];
+    mov.f32 %log2e, 0f3FB8AA3B;
+    mov.f32 %nlog2e, 0fBFB8AA3B;
+
+    mad.lo.u32 %idx, %b, %nhead, %qh;
+    shl.b32 %idx, %idx, 3;
+    mad.wide.u32 %rec, %idx, 1056, %stripes;
+
+    // Pass 1: global max m across 8 stripes
+    mov.f32 %mmax, 0fFF800000;
+    mov.u32 %s, 0;
+L_M:
+    ld.global.f32 %ls, [%rec + 1028];
+    ld.global.f32 %ms, [%rec + 1024];
+    setp.gt.f32 %p0, %ls, 0f00000000;
+    @%p0 max.f32 %mmax, %mmax, %ms;
+    add.u64 %rec, %rec, 1056;
+    add.u32 %s, %s, 1;
+    setp.lt.u32 %p0, %s, 8;
+    @%p0 bra L_M;
+
+    // Pass 2: weighted merge
+    mad.wide.u32 %rec, %idx, 1056, %stripes;
+    mad.wide.u32 %tmp64, %tx, 4, %rec;
+    mov.f32 %lacc, 0f00000000;
+    mov.f32 %oacc, 0f00000000;
+    mov.u32 %s, 0;
+L_ACC:
+    ld.global.f32 %ms, [%rec + 1024];
+    ld.global.f32 %ls, [%rec + 1028];
+    ld.global.f32 %os, [%tmp64];
+    sub.rn.f32 %w, %ms, %mmax;
+    mul.rn.f32 %w, %w, %log2e;
+    ex2.approx.ftz.f32 %w, %w;
+    setp.gt.f32 %p0, %ls, 0f00000000;
+    selp.f32 %w, %w, 0f00000000, %p0;
+    fma.rn.f32 %lacc, %ls, %w, %lacc;
+    fma.rn.f32 %oacc, %os, %w, %oacc;
+    add.u64 %rec, %rec, 1056;
+    add.u64 %tmp64, %tmp64, 1056;
+    add.u32 %s, %s, 1;
+    setp.lt.u32 %p0, %s, 8;
+    @%p0 bra L_ACC;
+
+    rcp.approx.ftz.f32 %invl, %lacc;
+    mul.rn.f32 %oacc, %oacc, %invl;
+
+    // Apply interleaved sigmoid(gate)
+    ld.param.u64 %sqkv, [p_sqkv];
+    ld.param.u64 %out, [p_out];
+    mad.lo.u32 %idx, %b, %nhead, %qh;
+    shl.b32 %s, %idx, 9;
+    add.u32 %s, %s, 256;
+    add.u32 %s, %s, %tx;
+    mad.wide.u32 %sqkv, %s, 4, %sqkv;
+    ld.global.f32 %g, [%sqkv];
+    mul.rn.f32 %g, %g, %nlog2e;
+    ex2.approx.ftz.f32 %g, %g;
+    add.rn.f32 %g, %g, 0f3F800000;
+    rcp.approx.ftz.f32 %g, %g;
+    mul.rn.f32 %oacc, %oacc, %g;
+
+    shl.b32 %s, %idx, 8;
+    add.u32 %s, %s, %tx;
+    mad.wide.u32 %out, %s, 4, %out;
+    st.global.f32 [%out], %oacc;
+    ret;
+}

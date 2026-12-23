@@ -42,8 +42,12 @@ SM61_STUB k_attn_gate_256_prefill
 %include "ptx/k_attn_gate_256_prefill_half.inc"
 global k_attn_gate_256_prefill_half
 k_attn_gate_256_prefill_half equ k_attn_gate_256_prefill_half_sm61
-SM61_STUB k_attn_gate_256_stripes
-SM61_STUB k_attn_merge_stripes
+%include "ptx/k_attn_gate_256_stripes.inc"
+global k_attn_gate_256_stripes
+k_attn_gate_256_stripes equ k_attn_gate_256_stripes_sm61
+%include "ptx/k_attn_merge_stripes.inc"
+global k_attn_merge_stripes
+k_attn_merge_stripes equ k_attn_merge_stripes_sm61
 SM61_STUB k_attn_merge_stripes_q8_1
 SM61_STUB k_conv4
 SM61_STUB k_conv4_l2_dec

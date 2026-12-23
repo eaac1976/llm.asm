@@ -5159,7 +5159,7 @@ emit_one_layer:
     mov eax,[batch]
     mov [grid_y],eax
     mov dword [grid_z],8
-    OP_EX k_attn_gate_256_stripes,[nhead],128,56,1024
+    OP_EX k_attn_gate_256_stripes,[nhead],128,48,0x1400
 .fa_merge:
     mov eax,[batch]
     mov [grid_y],eax
@@ -5180,7 +5180,7 @@ emit_one_layer:
 .fa_merge_std:
 %endif
 %endif
-    OP_EX k_attn_merge_stripes,[nhead],256,40,1024
+    OP_EX k_attn_merge_stripes,[nhead],256,32,0
     jmp .fa_wo
 .fa_vector:
 %ifdef SASS_SM120
