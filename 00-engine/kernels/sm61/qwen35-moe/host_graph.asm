@@ -2737,6 +2737,12 @@ sm61_dp4a_gemm:
     pop rcx
     ret
 .ok:
+    ; Reuse imma_q/imma_sc across consecutive GEMMs on the same sx_norm (invalidated in emit_rmsnorm)
+    cmp r12,[sx_norm]
+    jne .do_q8
+    cmp r12,[imma_input]
+    je .have_q8
+.do_q8:
     ; Quantize X[B, K] -> imma_q (s8), imma_sc (f32 scales)
     ARG64_AT 0x00,[imma_q]
     ARG64_AT 0x08,[imma_sc]
@@ -2749,6 +2755,10 @@ sm61_dp4a_gemm:
     mov dword [grid_z],1
     mov esi,[batch]
     OP_EX k_quant_q8_batch,rsi,256,32,1024
+    cmp r12,[sx_norm]
+    jne .have_q8
+    mov [imma_input],r12
+.have_q8:
 
     ; Setup GEMM params (Y, W, X_q8, X_sc, state_va-8, M, K, row_stride, add_res, ldY=0)
     mov ecx,[rbx+tensor.k]
@@ -2785,8 +2795,20 @@ sm61_dp4a_gemm:
     je .q4k
     cmp r8d,13
     je .q5k
-    ; Q6_K raw-GGUF 64x64 DP4A GEMM
+    ; Q6_K raw-GGUF DP4A GEMM (128x64 tile when M % 128 == 0 && batch >= 64)
     mov eax,[rbx+tensor.n]
+    test eax,127
+    jnz .q6k_64
+    cmp qword [batch],64
+    jb .q6k_64
+    shr eax,7
+    mov [grid_y],eax
+    mov dword [k_regs],128
+    mov dword [k_shmem],15360
+    mov edi,k_gemm_dp4a_q6_k_128x64_gguf
+    call launch_ex
+    jmp .ret1
+.q6k_64:
     shr eax,6
     mov [grid_y],eax
     mov dword [k_regs],80
