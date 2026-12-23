@@ -98,6 +98,7 @@ SM61_KERNEL gemm_dp4a_q8_0_128x64
 SM61_KERNEL gemm_dp4a_q4_k
 SM61_KERNEL gemm_dp4a_q4_k_128x64
 SM61_KERNEL gemm_dp4a_q6_k
+SM61_KERNEL gemm_dp4a_q6_k_128x64
 
 ; --- Unported prefill / SM86-compat EXIT-only stubs ---
 align 256

@@ -18,7 +18,7 @@
 {
     .shared .align 16 .b8 smem[10240];
 
-    .reg .pred %p_sc, %p_w, %p_x, %p_sw, %p_sx, %p_q1, %p_q2, %p_next, %p_loop, %p_m, %p_b, %p_add, %p_ldy0;
+    .reg .pred %p_sc, %p_w, %p_x, %p_sw, %p_sx, %p_q1, %p_q2, %p_next, %p_loop, %p_m, %p_b, %p_add, %p_ldy0, %p_al4;
     .reg .u32 %tidx, %bx, %by, %tx, %ty, %rld, %k8ld, %k8off;
     .reg .u32 %M, %K, %B, %wstride, %add_res, %ldY, %nkb, %nblks, %kblk, %cur, %nxt;
     .reg .u32 %sb, %in_sb, %hh, %qgrp, %qh_sh, %t0, %t1;
@@ -64,6 +64,8 @@
     selp.u32 %ldY, %M, %ldY, %p_ldy0;
     setp.ne.u32 %p_add, %add_res, 0;
 
+    and.b32 %t0, %wstride, 3;
+    setp.eq.u32 %p_al4, %t0, 0;
     shr.u32 %nkb, %K, 5;
     shr.u32 %nblks, %K, 8;
     shl.b32 %b_base, %bx, 6;
@@ -130,6 +132,11 @@
     mov.u32 %qh_sh, 0;
     cvt.u64.u32 %boff, %k8off;
     add.u64 %pw, %pwb, %boff;
+    @!%p_al4 bra Q6_U16_1;
+    @%p_w ld.global.u32 %ql0, [%pw + 0];
+    @%p_w ld.global.u32 %ql1, [%pw + 4];
+    bra Q6_LD_DONE_1;
+Q6_U16_1:
     @%p_w ld.global.u16 %h0, [%pw + 0];
     @%p_w ld.global.u16 %h1, [%pw + 2];
     cvt.u32.u16 %wv0, %h0;
@@ -142,7 +149,13 @@
     cvt.u32.u16 %wv1, %h1;
     shl.b32 %wv1, %wv1, 16;
     or.b32  %ql1, %wv0, %wv1;
+Q6_LD_DONE_1:
     add.u64 %pw, %pw, 128;
+    @!%p_al4 bra Q6_U16_2;
+    @%p_w ld.global.u32 %qh0, [%pw + 0];
+    @%p_w ld.global.u32 %qh1, [%pw + 4];
+    bra Q6_LD_DONE_2;
+Q6_U16_2:
     @%p_w ld.global.u16 %h0, [%pw + 0];
     @%p_w ld.global.u16 %h1, [%pw + 2];
     cvt.u32.u16 %wv0, %h0;
@@ -155,6 +168,7 @@
     cvt.u32.u16 %wv1, %h1;
     shl.b32 %wv1, %wv1, 16;
     or.b32  %qh1, %wv0, %wv1;
+Q6_LD_DONE_2:
     @%p_x ld.global.v2.u32 {%xv0, %xv1}, [%px];
     @%p_sx ld.global.f32 %dxv, [%pxs];
     mad.lo.u32 %t0, %nblks, 192, 0;
@@ -172,10 +186,7 @@
     or.b32  %ql0, %ql0, %qh0;
     not.b32 %qh0, %ql0;
     and.b32 %qh0, %qh0, 0x20202020;
-    shl.b32 %t1, %qh0, 1;
-    add.u32 %t1, %t1, %qh0;
-    shl.b32 %qh0, %qh0, 2;
-    add.u32 %qh0, %qh0, %t1;
+    mul.lo.u32 %qh0, %qh0, 7;
     and.b32 %ql0, %ql0, 0x1f1f1f1f;
     add.u32 %wv0, %ql0, %qh0;
     @%p_q2 shr.u32 %ql1, %ql1, 4;
@@ -186,10 +197,7 @@
     or.b32  %ql1, %ql1, %qh1;
     not.b32 %qh1, %ql1;
     and.b32 %qh1, %qh1, 0x20202020;
-    shl.b32 %t1, %qh1, 1;
-    add.u32 %t1, %t1, %qh1;
-    shl.b32 %qh1, %qh1, 2;
-    add.u32 %qh1, %qh1, %t1;
+    mul.lo.u32 %qh1, %qh1, 7;
     and.b32 %ql1, %ql1, 0x1f1f1f1f;
     add.u32 %wv1, %ql1, %qh1;
     st.shared.u32 [%sm_w_ld + 0],   %wv0;
@@ -233,6 +241,11 @@ K_LOOP:
     mad.lo.u32 %t0, %hh, 64, %t0;
     @%p_q1 add.u32 %t0, %t0, 32;
     cvt.u64.u32 %boff, %t0; add.u64 %pw, %pwb, %boff;
+    @!%p_al4 bra Q6_U16_3;
+    @%p_w ld.global.u32 %ql0, [%pw + 0];
+    @%p_w ld.global.u32 %ql1, [%pw + 4];
+    bra Q6_LD_DONE_3;
+Q6_U16_3:
     @%p_w ld.global.u16 %h0, [%pw + 0];
     @%p_w ld.global.u16 %h1, [%pw + 2];
     cvt.u32.u16 %wv0, %h0;
@@ -245,10 +258,16 @@ K_LOOP:
     cvt.u32.u16 %wv1, %h1;
     shl.b32 %wv1, %wv1, 16;
     or.b32  %ql1, %wv0, %wv1;
+Q6_LD_DONE_3:
     mad.lo.u32 %t0, %sb, 192, %k8off;
     mad.lo.u32 %t0, %hh, 32, %t0;
     add.u32 %t0, %t0, 128;
     cvt.u64.u32 %boff, %t0; add.u64 %pw, %pwb, %boff;
+    @!%p_al4 bra Q6_U16_4;
+    @%p_w ld.global.u32 %qh0, [%pw + 0];
+    @%p_w ld.global.u32 %qh1, [%pw + 4];
+    bra Q6_LD_DONE_4;
+Q6_U16_4:
     @%p_w ld.global.u16 %h0, [%pw + 0];
     @%p_w ld.global.u16 %h1, [%pw + 2];
     cvt.u32.u16 %wv0, %h0;
@@ -261,6 +280,7 @@ K_LOOP:
     cvt.u32.u16 %wv1, %h1;
     shl.b32 %wv1, %wv1, 16;
     or.b32  %qh1, %wv0, %wv1;
+Q6_LD_DONE_4:
     mad.lo.u32 %t0, %nblks, 192, 0;
     mad.lo.u32 %t0, %sb, 16, %t0;
     mad.lo.u32 %t0, %in_sb, 2, %t0;
@@ -566,10 +586,7 @@ NO_PREFETCH:
     or.b32  %ql0, %ql0, %qh0;
     not.b32 %qh0, %ql0;
     and.b32 %qh0, %qh0, 0x20202020;
-    shl.b32 %t1, %qh0, 1;
-    add.u32 %t1, %t1, %qh0;
-    shl.b32 %qh0, %qh0, 2;
-    add.u32 %qh0, %qh0, %t1;
+    mul.lo.u32 %qh0, %qh0, 7;
     and.b32 %ql0, %ql0, 0x1f1f1f1f;
     add.u32 %wv0, %ql0, %qh0;
     @%p_q2 shr.u32 %ql1, %ql1, 4;
@@ -580,10 +597,7 @@ NO_PREFETCH:
     or.b32  %ql1, %ql1, %qh1;
     not.b32 %qh1, %ql1;
     and.b32 %qh1, %qh1, 0x20202020;
-    shl.b32 %t1, %qh1, 1;
-    add.u32 %t1, %t1, %qh1;
-    shl.b32 %qh1, %qh1, 2;
-    add.u32 %qh1, %qh1, %t1;
+    mul.lo.u32 %qh1, %qh1, 7;
     and.b32 %ql1, %ql1, 0x1f1f1f1f;
     add.u32 %wv1, %ql1, %qh1;
     st.shared.u32 [%sm_w_ld_n + 0],   %wv0;

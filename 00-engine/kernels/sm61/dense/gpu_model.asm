@@ -18,7 +18,7 @@ extern k_embed_q4_k, k_embed_q6_k
 extern k_matvec_q4_k, k_matvec_q4_k_4w, k_matvec_swiglu_q4_k
 extern k_matvec_q6_k, k_matvec_q6_k_4w
 extern k_gemm_q8_0_hmma_sm70, k_gemm_q4_k_hmma_sm86, k_gemm_q6_k_hmma_sm86
-extern k_gemm_dp4a_q8_0, k_gemm_dp4a_q8_0_128x64, k_gemm_dp4a_q4_k, k_gemm_dp4a_q4_k_128x64, k_gemm_dp4a_q6_k
+extern k_gemm_dp4a_q8_0, k_gemm_dp4a_q8_0_128x64, k_gemm_dp4a_q4_k, k_gemm_dp4a_q4_k_128x64, k_gemm_dp4a_q6_k, k_gemm_dp4a_q6_k_128x64
 extern k_gemm_q4_k_hmma_64x128, k_gemm_q6_k_hmma_64x128
 extern k_swiglu_batch_outf16
 extern k_quant_q8_1_vec, k_rmsnorm_q8_1
@@ -3579,6 +3579,14 @@ gpu_prefill_batch:
     lea     rsi, [rel k_gemm_dp4a_q4_k_128x64]
     jmp     .pkq_128
 .pkq_q6_64:
+    ; Q6_K: use 128x64 (u32 fast path) when B >= 128 and K is multiple of 512 (even nblks)
+    cmp     qword [rsp + 56], 128
+    jb      .pkq_q6_use64
+    test    dword [r11 + bp_patch.k_dim], 511
+    jnz     .pkq_q6_use64
+    lea     rsi, [rel k_gemm_dp4a_q6_k_128x64]
+    jmp     .pkq_128
+.pkq_q6_use64:
     lea     rsi, [rel k_gemm_dp4a_q6_k]
     mov     r10d, 80
 .pkq_64:
