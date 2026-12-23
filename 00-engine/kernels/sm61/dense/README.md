@@ -15,17 +15,17 @@ working end-to-end on Pascal hardware with **batched prefill enabled by default*
 
 | Model | Test | Serial `asm-llm-gpu` | Batched v1 | **Batched v3** | Speedup vs Serial | `llama-bench` | Ratio vs `llama.cpp` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Qwen3-0.6B-Q4_K_M` | `pp64` | `145.41 tok/s` | `1,039.28` | **`1,850.52 tok/s`** | **12.7×** | `1,690.08 ± 82.57` | **`1.09×`** |
-| `Qwen3-0.6B-Q4_K_M` | `pp256` | — | `1,123.62` | **`1,888.87 tok/s`** | — | `2,181.85 ± 3.32` | `0.87×` |
-| `Qwen3-0.6B-Q4_K_M` | `tg128` | `106.86 tok/s` | `105.42` | **`105.42 tok/s`** | — | `115.09 ± 0.90` | `0.92×` |
-| `Qwen3-0.6B-Q8_0` | `pp64` | `142.98 tok/s` | `1,005.18` | **`1,920.93 tok/s`** | **13.4×** | `1,963.43 ± 2.96` | `0.98×` |
-| `Qwen3-0.6B-Q8_0` | `pp256` | — | `1,216.07` | **`2,105.38 tok/s`** | — | `2,560.60 ± 36.70` | `0.82×` |
-| `Qwen3-0.6B-Q8_0` | `tg128` | `110.33 tok/s` | `108.41` | **`108.41 tok/s`** | — | `81.10 ± 0.04` | **`1.34×`** |
-| `Qwen3-4B-Q4_K_M` | `pp64` | `21.21 tok/s` | `141.72` | **`286.85 tok/s`** | **13.5×** | `331.22 ± 6.85` | `0.87×` |
+| `Qwen3-0.6B-Q4_K_M` | `pp64` | `145.41 tok/s` | `1,039.28` | **`1,859.35 tok/s`** | **12.8×** | `1,690.08 ± 82.57` | **`1.10×`** |
+| `Qwen3-0.6B-Q4_K_M` | `pp256` | — | `1,123.62` | **`1,895.21 tok/s`** | — | `2,181.85 ± 3.32` | `0.87×` |
+| `Qwen3-0.6B-Q4_K_M` | `tg128` | `106.86 tok/s` | `105.42` | **`122.73 tok/s`** | — | `115.09 ± 0.90` | **`1.07×`** |
+| `Qwen3-0.6B-Q8_0` | `pp64` | `142.98 tok/s` | `1,005.18` | **`1,952.35 tok/s`** | **13.7×** | `1,963.43 ± 2.96` | `0.99×` |
+| `Qwen3-0.6B-Q8_0` | `pp256` | — | `1,216.07` | **`2,106.14 tok/s`** | — | `2,560.60 ± 36.70` | `0.82×` |
+| `Qwen3-0.6B-Q8_0` | `tg128` | `110.33 tok/s` | `108.41` | **`112.11 tok/s`** | — | `81.10 ± 0.04` | **`1.38×`** |
+| `Qwen3-4B-Q4_K_M` | `pp64` | `21.21 tok/s` | `141.72` | **`286.21 tok/s`** | **13.5×** | `331.22 ± 6.85` | `0.86×` |
 | `Qwen3-4B-Q4_K_M` | `pp256` | — | `162.68` | **`319.94 tok/s`** | — | `366.93 ± 4.39` | `0.87×` |
-| `Qwen3-4B-Q4_K_M` | `tg128` | `19.05 tok/s` | `18.91` | **`18.91 tok/s`** | — | `22.33 ± 0.72` | `0.85×` |
+| `Qwen3-4B-Q4_K_M` | `tg128` | `19.05 tok/s` | `18.91` | **`21.25 tok/s`** | — | `22.33 ± 0.72` | `0.95×` |
 
-(Batched v3 uses double-buffered `10 KiB` SMEM, `1 bar.sync`/tile, `1-row/4-thr` `ld.global.v2.u32` software-pipelined prefetch overlapped with `128` `dp4a.s32.s32` ops, hoisted `Q4_K` zero-point flush, `.maxnreg 64` for `Q8_0` (`4` CTAs/SM) and `.maxnreg 80` for `Q4_K`/`Q6_K` (`3` CTAs/SM), with `0` spills and `0 c[0x2]`. Follow-up commit `2d6c13c` lowered QMD register counts to match `ptxas` (`q4k_4w=40`, `q4k_1w=32`, `q6k_4w=32`, `q6k_1w=32`) and enabled `4w` split-K decode for `M <= 2048 || (M <= 5120 && K >= 2048)` — in a separate clean idle-GPU 3-run paired A/B test (`0 Xid`), `Qwen3-0.6B-Q4_K_M` `tg128` improved from **`93.34` → `100.38 tok/s`** `[100.23, 100.57, 100.35]` and `Qwen3-4B-Q4_K_M` improved from **`18.56` → `18.71 tok/s`** `[18.71, 18.71, 18.70]`.)
+(Batched v3 uses double-buffered `10 KiB` SMEM, `1 bar.sync`/tile, `1-row/4-thr` `ld.global.v2.u32` software-pipelined prefetch overlapped with `128` `dp4a.s32.s32` ops, hoisted `Q4_K` zero-point flush, `.maxnreg 64` for `Q8_0` (`4` CTAs/SM) and `.maxnreg 80` for `Q4_K`/`Q6_K` (`3` CTAs/SM), with `0` spills and `0 c[0x2]`. Subsequent decode/QMD passes (each verified with 3-round alternating paired A/B tests, `0 Xid`): `2d6c13c` matched `q4k`/`q6k` QMD regs and widened `4w` split-K (`M <= 2048 || (M <= 5120 && K >= 2048)`); `861647a` lowered the remaining over-reserved decode QMD regs (`matvec_swiglu_q4_k_q8_1` `64→32`, `fused_qk_rope_gqa*` `48→32`, `Q8_0` decode `40/48→32`) for **`+11.68%` `0.6B-Q4_K_M` (`110.87→123.82`)**, **`+3.32%` `0.6B-Q8_0` (`106.31→109.85`)**, and **`+10.78%` `4B-Q4_K_M` (`18.95→20.99`)**; `cd527a0` matched prefill/norm QMD regs (`causal_gqa_batch*` `64→40`, `qk_norm_rope_kv_batch*` `48→32`, `rmsnorm*` `40→24`, `*quant_q8_batch` `32→24`: `+0.0%–0.62%`); and `f4c4f9a` lowered `matvec_q4_k_q8_1_4w` itself to `.maxnreg 32` (`0` spills, `0 c[0x2]`: `4B-Q4_K_M` **`+1.22%`, `21.00→21.25 tok/s`**, `0.6B-Q4_K_M` `-0.69%`, `123.58→122.73 tok/s`). A 64-reg zero-spill `gemm_dp4a_{q4_k,q6_k}` variant using `st_after_ld` + `LDS.64` was tested and **reverted** (`-1.9%` to `-4.3%` across `pp64`/`pp256`): overlapped `ld.global` prefetch + `LDS.128` at 80 regs beats `4` CTAs/SM without overlap on GP107.)
 
 - `make test-sass`: **47/47** SM61 kernels match `ptxas -arch=sm_61` byte for byte (`0` `cmem[2]`, **0 `c[0x2]` instructions** enforced automatically).
 - `nvdisasm -b SM61` decodes the full `kernels_sm61.o` pack cleanly.
