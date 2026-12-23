@@ -45,6 +45,7 @@ dec_last_tot_v3: resb 256              ; host mirror of dec_pool[dec_tot_cnt-1] 
 section .text
 ; gpu_init already ranks NVRM CARD_INFO entries by PCI domain/bus/device/function.
 device_init:
+    mov edi,[device]
     call gpu_init
     test rax,rax
     js fail_gpu

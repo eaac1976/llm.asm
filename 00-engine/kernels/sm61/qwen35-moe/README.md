@@ -49,8 +49,8 @@ Beats `llama.cpp` CUDA on **10/12** metrics and sits at `0.99×` on the remainin
 
 1. **Native Multimodal / VL (`host_vision.asm` + `ptx/k_vit_*.ptx`)**:
    - Loads `mmproj-F16.gguf` (`clip` / `qwen3vl_merger`, `F16`/`F32`, `spatial_merge_size=2`, `patch_size=16`).
-   - Verified on `Qwen3.5-0.8B` (`700 MiB`) and `Qwen3.5-2B` (`1.81 GiB`): exact 4-quadrant (`256×256`, `8×8`) and asymmetric (`512×384`, `16×12`) localization, `0 Xid`.
-   - `Qwen3.5-4B` `mmproj-F16.gguf` (`642 MiB`, `projection_dim=2560`) is schema-compatible, but keeping both LLM (`2.60 GiB`) and ViT (`642 MiB`) resident simultaneously exceeds the `~3.39 GiB` free VRAM on a desktop compositor (fits on bare-metal/clean 4 GiB or with future encode-then-free staging).
+   - Uses a short-lived `fork()` + `wait4()` child encoder (`vis_encode_fork`) with a `MAP_SHARED` buffer (`4 KiB` header + up to `8 MiB` embeddings): the child runs the ViT and exits so the kernel NVRM driver unconditionally reclaims 100 % of ViT VRAM (`~650 MiB` on `2B`/`4B`) before the LLM weights load.
+   - Verified on `Qwen3.5-0.8B` (`700 MiB`), `Qwen3.5-2B` (`1.81 GiB`), and `Qwen3.5-4B` (`2.60 GiB` + `642 MiB` `mmproj-F16.gguf`): exact 4-quadrant (`256×256`, `8×8`) and asymmetric (`512×384`, `16×12`) localization on the desktop P2000, `0 Xid`.
 2. **Long Context (`position >= 512`)**:
    - `k_attn_gate_256_stripes` (8 KV stripes, `48` regs, `4128B` smem) + `k_attn_merge_stripes` (`31` regs, `0B` smem).
    - `max_abs = 1.024e-8` vs single-CTA reference at `pos=700`; `FALCON42` needle retrieval verified at `pos > 512` on `0.8B`/`2B` (`--max-seq 2048`) and `4B` (`--max-seq 1024`), `0 Xid`.

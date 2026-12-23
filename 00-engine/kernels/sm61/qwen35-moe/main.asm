@@ -434,6 +434,12 @@ _start:
 .dev_ok:
     cmp edi,64
     jae usage_error
+    cmp qword [vis_mmproj_path],0
+    je .no_vis_pre
+    cmp qword [vis_image_path],0
+    je .no_vis_pre
+    call vis_encode_fork
+.no_vis_pre:
     call device_init
     cmp byte [inspect],2
     jne .allocate
@@ -446,11 +452,9 @@ _start:
     call init_resident_top2
 %endif
     call graph_alloc
-    cmp qword [vis_mmproj_path],0
+    cmp byte [vis_encoded_host],0
     je .no_vis
-    cmp qword [vis_image_path],0
-    je .no_vis
-    call vis_init_and_encode
+    call vis_stage_out
 .no_vis:
     cmp byte [dump_mode],1
     je dump_logits

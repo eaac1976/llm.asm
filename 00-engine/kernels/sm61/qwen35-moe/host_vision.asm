@@ -70,6 +70,7 @@ section .bss
 vis_mmproj_path: resq 1
 vis_image_path:  resq 1
 vis_ready:       resb 1
+vis_encoded_host: resb 1
 vis_inject_now:  resb 1
 vis_mrope_mode:  resb 1   ; 0 = off, 1 = image tokens, 2 = text after image
 alignb 8
@@ -128,6 +129,8 @@ vis_tmp_va:      resq 1
 vis_h_va:        resq 1
 vis_out_va:      resq 1
 vis_cs_va:       resq 1
+vis_out_host:    resq 1
+vis_out_bytes:   resq 1
 
 ; Host scratch buffers
 vis_host_buf:    resq 1
@@ -744,7 +747,6 @@ vis_init_and_encode:
     xor esi,esi
     call alloc_checked
     mov [vis_x_va],rax
-    mov [vis_tmp_va],rax ; placeholder overwritten below
     ; vis_tmp: N_tok * max(vis_dim, 768) * 4
     mov rdi,[vis_ntok]
     mov rax,[vis_dim]
@@ -774,6 +776,9 @@ vis_init_and_encode:
     shl rdi,2
     add rdi,255
     and rdi,~255
+    mov [vis_out_bytes],rdi
+    cmp rdi,8<<20
+    ja fail_gpu
     xor esi,esi
     call alloc_checked
     mov [vis_out_va],rax
@@ -1179,7 +1184,41 @@ vis_init_and_encode:
 
     call flush_graph
 
-    mov byte [vis_ready],1
+    ; Copy vis_out_va -> shared vis_out_host, then exit child to reclaim 100% of ViT VRAM!
+    mov r12,[vis_out_host]
+    mov r13,[vis_out_va]
+    mov r14,[vis_out_bytes]
+.dl_lp:
+    test r14,r14
+    jz .dl_done
+    mov r15d,16<<20
+    cmp r14,r15
+    cmovb r15,r14
+    mov rdi,[stage]
+    mov rsi,r13
+    mov rdx,r15
+    call gpu_dma_copy
+    mov rdi,r12
+    mov rsi,[stage]
+    mov rcx,r15
+    rep movsb
+    add r12,r15
+    add r13,r15
+    sub r14,r15
+    jmp .dl_lp
+.dl_done:
+    ; Write metadata (vis_nvis, vis_mw, vis_mh, vis_out_bytes) to the 4 KiB header page
+    mov r12,[vis_out_host]
+    sub r12,4096
+    mov rax,[vis_nvis]
+    mov [r12+0],rax
+    mov rax,[vis_mw]
+    mov [r12+8],rax
+    mov rax,[vis_mh]
+    mov [r12+16],rax
+    mov rax,[vis_out_bytes]
+    mov [r12+24],rax
+
     lea rdi,[vis_msg_ok]
     call sys_write_str
     mov rdi,[vis_nvis]
@@ -1205,6 +1244,127 @@ vis_init_and_encode:
 .bad_img:
     lea rdi,[vis_err_img]
     jmp fatal
+
+; vis_encode_fork: run ViT encoder in a short-lived child process sharing a MAP_SHARED
+; buffer (4 KiB metadata header + up to 8 MiB visual embeddings). When the child exits,
+; the kernel NVRM driver unconditionally reclaims 100% of ViT VRAM (~650 MiB on 2B/4B).
+vis_encode_fork:
+    push rbx
+    push r12
+    sub rsp,16
+    ; MAP_SHARED | MAP_ANONYMOUS = 0x21, PROT_RW = 3
+    xor edi,edi
+    mov esi,(8<<20)+4096
+    mov edx,3
+    mov r10d,0x21
+    mov r8,-1
+    xor r9d,r9d
+    mov eax,9               ; SYS_mmap
+    syscall
+    test rax,rax
+    js fail_gpu
+    mov r12,rax             ; shared base
+    lea rbx,[rax+4096]
+    mov [vis_out_host],rbx
+
+    mov eax,57              ; SYS_fork
+    syscall
+    test rax,rax
+    js fail_gpu
+    jz .child
+
+    ; Parent: wait4(pid, &status, 0, 0)
+    mov rdi,rax
+    mov rsi,rsp
+    xor edx,edx
+    xor r10d,r10d
+    mov eax,61              ; SYS_wait4
+    syscall
+    test rax,rax
+    js fail_gpu
+    mov eax,[rsp]
+    test eax,eax
+    jnz fail_gpu
+
+    ; Read metadata from shared header
+    mov rax,[r12+0]
+    mov [vis_nvis],rax
+    mov rax,[r12+8]
+    mov [vis_mw],rax
+    mov rax,[r12+16]
+    mov [vis_mh],rax
+    mov rax,[r12+24]
+    mov [vis_out_bytes],rax
+    test rax,rax
+    jz fail_gpu
+    mov byte [vis_encoded_host],1
+    add rsp,16
+    pop r12
+    pop rbx
+    ret
+
+.child:
+    ; Minimal GPU init (no LLM weights!)
+    mov edi,[device]
+    call gpu_init
+    test rax,rax
+    js .cfail
+    mov edi,1048576
+    mov esi,1|2|8
+    call alloc_checked
+    mov [ctrl],rax
+    mov edi,4<<20
+    mov esi,2|8|16
+    call alloc_checked
+    mov [qmd_pool],rax
+    mov edi,sass_end
+    sub edi,sass_begin
+    add edi,4096
+    mov esi,2|16
+    call alloc_checked
+    mov [program],rax
+    mov rdi,rax
+    mov esi,sass_begin
+    mov ecx,sass_end
+    sub ecx,esi
+    rep movsb
+    sfence
+    mov rdi,[program]
+    call gpu_set_program_region
+    test rax,rax
+    js .cfail
+    mov edi,16<<20
+    mov esi,2|16
+    call alloc_checked
+    mov [stage],rax
+    mov dword [grid_y],1
+    mov dword [grid_z],1
+    mov dword [k_block_x],32
+    mov dword [k_regs],64
+    mov dword [k_shmem],1024
+    mov dword [k_smem_cfg],9
+    mov dword [k_prefetch],4096
+    call vis_init_and_encode
+    xor edi,edi
+    mov eax,231             ; SYS_exit_group(0)
+    syscall
+.cfail:
+    mov edi,1
+    mov eax,231
+    syscall
+
+; vis_stage_out: allocate tiny vis_out_va after LLM graph_alloc and upload vis_out_host
+vis_stage_out:
+    mov rdi,[vis_out_bytes]
+    xor esi,esi
+    call alloc_checked
+    mov [vis_out_va],rax
+    mov rdi,rax
+    mov rsi,[vis_out_host]
+    mov rdx,[vis_out_bytes]
+    call vis_upload_bytes
+    mov byte [vis_ready],1
+    ret
 
 vis_launch_ln:
     mov dword [grid_y],1
