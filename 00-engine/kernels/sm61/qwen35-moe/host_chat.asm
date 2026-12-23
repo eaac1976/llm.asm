@@ -16,7 +16,7 @@ stats_mtp: db ', mtp_acc = ',0
 stats_slash: db ' / ',0
 capacity_msg: db 'Context capacity reached',10,0
 section .data
-prefill_limit: dq 512
+prefill_limit: dq CHUNK
 section .bss
 ids_file: resq 1
 prompt_text: resq 1

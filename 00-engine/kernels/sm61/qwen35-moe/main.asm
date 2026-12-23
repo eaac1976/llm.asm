@@ -1,6 +1,8 @@
 bits 64
 default rel
+%ifndef CHUNK
 %define CHUNK 512
+%endif
 %include "p20_flags.inc"
 %include "nvrm_consts.inc"
 extern gpu_init,gpu_alloc,gpu_fill_qmd_base,gpu_submit_compute,gpu_wait_u64,gpu_dma_copy,gpu_set_program_region
