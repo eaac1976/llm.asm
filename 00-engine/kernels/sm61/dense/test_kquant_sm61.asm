@@ -462,7 +462,7 @@ _start:
     lea     rsi, [r12 + KOFF_Q4SW]
     mov     rdx, SZ_Q4SW
     lea     rcx, [r13 + OFF_CBUF]
-    mov     r8d, 32
+    mov     r8d, 40
     xor     r9d, r9d
     call    gpu_fill_qmd_base
     mov     dword [r13 + OFF_QMD + 12*4], 1
@@ -513,7 +513,7 @@ _start:
     lea     rsi, [r12 + KOFF_Q6K]
     mov     rdx, SZ_Q6K
     lea     rcx, [r13 + OFF_CBUF]
-    mov     r8d, 32
+    mov     r8d, 48
     xor     r9d, r9d
     call    gpu_fill_qmd_base
     mov     dword [r13 + OFF_QMD + 12*4], 1
@@ -573,7 +573,7 @@ _start:
     lea     rsi, [r12 + KOFF_Q6K4W]
     mov     rdx, SZ_Q6K4W
     lea     rcx, [r13 + OFF_CBUF]
-    mov     r8d, 32
+    mov     r8d, 48
     mov     r9d, 16
     call    gpu_fill_qmd_base
     mov     dword [r13 + OFF_QMD + 12*4], KQ_M

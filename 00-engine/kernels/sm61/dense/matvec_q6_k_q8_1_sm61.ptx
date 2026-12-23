@@ -12,12 +12,13 @@
     .param .u32 add_res,
     .param .u64 xds_va
 )
+.maxnreg 48
 {
     .reg .pred  %p<4>;
     .reg .u32   %tidx, %lane, %warp, %bx, %row, %M, %K, %rstride, %add_res, %nblks;
-    .reg .u32   %h, %g, %q, %sub16, %t1, %ql, %qh, %qh_lo, %qh_hi, %xlo, %xhi, %i0, %i1, %m32, %m0f, %z;
-    .reg .s32   %sc0, %sc1;
-    .reg .u16   %du16;
+    .reg .u32   %ql2, %qh2, %h, %g, %q, %sub16, %t1, %ql, %qh, %qh_lo, %qh_hi, %xlo, %xhi, %i0, %i1, %m32, %m0f, %z;
+    .reg .s32   %sc0, %sc1, %sc0b, %sc1b;
+    .reg .u16   %du16, %du16b;
     .reg .f16   %dh;
     .reg .f32   %acc, %d, %dxlo, %dxhi, %f0, %f1, %tmp;
     .reg .u64   %ybase, %wbase, %xqbase, %xdsbase, %boff, %pblk, %pql, %pqh, %psc, %pd, %pxq, %pxds, %py;
@@ -94,6 +95,95 @@
     shl.b32 %z,   %m0f, 16;
     or.b32  %m0f, %m0f, %z;
     mov.f32 %acc, 0f00000000;
+
+LOOP2:
+    setp.lt.u32 %p1, %nblks, 2;
+    @%p1 bra LOOP;
+    ld.global.u32 %ql,   [%pql];
+    ld.global.u32 %qh,   [%pqh];
+    ld.global.s8  %sc0,  [%psc + 0];
+    ld.global.s8  %sc1,  [%psc + 4];
+    ld.global.u16 %du16, [%pd];
+    ld.global.u32 %xlo,  [%pxq + 0];
+    ld.global.u32 %xhi,  [%pxq + 64];
+    ld.global.f32 %dxlo, [%pxds + 0];
+    ld.global.f32 %dxhi, [%pxds + 16];
+    ld.global.u32 %ql2,   [%pql + 192];
+    ld.global.u32 %qh2,   [%pqh + 192];
+    ld.global.s8  %sc0b,  [%psc + 16];
+    ld.global.s8  %sc1b,  [%psc + 20];
+    ld.global.u16 %du16b, [%pd + 2];
+    dp4a.s32.s32 %i0, %m32, %xlo, 0;
+    dp4a.s32.s32 %i1, %m32, %xhi, 0;
+
+    @%p3 shr.u32 %qh, %qh, 2;
+    and.b32 %qh_lo, %qh, 0x03030303;
+    and.b32 %qh_hi, %qh, 0x30303030;
+    shl.b32 %qh_lo, %qh_lo, 4;
+
+    shr.u32 %t1, %ql, 4;
+    and.b32 %t1, %t1, %m0f;
+    or.b32  %qh_hi, %t1, %qh_hi;
+
+    and.b32 %t1, %ql, %m0f;
+    or.b32  %qh_lo, %t1, %qh_lo;
+
+    dp4a.s32.s32 %i0, %qh_lo, %xlo, %i0;
+    dp4a.s32.s32 %i1, %qh_hi, %xhi, %i1;
+
+    mul.lo.s32     %i0, %i0, %sc0;
+    mul.lo.s32     %i1, %i1, %sc1;
+    cvt.rn.f32.s32 %f0, %i0;
+    cvt.rn.f32.s32 %f1, %i1;
+
+    mov.b16 %dh, %du16;
+    cvt.f32.f16 %d, %dh;
+
+    mul.f32    %f0, %f0, %dxlo;
+    fma.rn.f32 %f0, %f1, %dxhi, %f0;
+    fma.rn.f32 %acc, %d, %f0, %acc;
+
+
+    ld.global.u32 %xlo,  [%pxq + 256];
+    ld.global.u32 %xhi,  [%pxq + 320];
+    ld.global.f32 %dxlo, [%pxds + 64];
+    ld.global.f32 %dxhi, [%pxds + 80];
+    mov.u32 %ql, %ql2; mov.u32 %qh, %qh2; mov.s32 %sc0, %sc0b; mov.s32 %sc1, %sc1b; mov.u16 %du16, %du16b;
+    dp4a.s32.s32 %i0, %m32, %xlo, 0;
+    dp4a.s32.s32 %i1, %m32, %xhi, 0;
+
+    @%p3 shr.u32 %qh, %qh, 2;
+    and.b32 %qh_lo, %qh, 0x03030303;
+    and.b32 %qh_hi, %qh, 0x30303030;
+    shl.b32 %qh_lo, %qh_lo, 4;
+
+    shr.u32 %t1, %ql, 4;
+    and.b32 %t1, %t1, %m0f;
+    or.b32  %qh_hi, %t1, %qh_hi;
+
+    and.b32 %t1, %ql, %m0f;
+    or.b32  %qh_lo, %t1, %qh_lo;
+
+    dp4a.s32.s32 %i0, %qh_lo, %xlo, %i0;
+    dp4a.s32.s32 %i1, %qh_hi, %xhi, %i1;
+
+    mul.lo.s32     %i0, %i0, %sc0;
+    mul.lo.s32     %i1, %i1, %sc1;
+    cvt.rn.f32.s32 %f0, %i0;
+    cvt.rn.f32.s32 %f1, %i1;
+
+    mov.b16 %dh, %du16;
+    cvt.f32.f16 %d, %dh;
+
+    mul.f32    %f0, %f0, %dxlo;
+    fma.rn.f32 %f0, %f1, %dxhi, %f0;
+    fma.rn.f32 %acc, %d, %f0, %acc;
+
+
+    add.u64 %pd, %pd, 4; add.u64 %pql, %pql, 384; add.u64 %pqh, %pqh, 384;
+    add.u64 %psc, %psc, 32; add.u64 %pxq, %pxq, 512; add.u64 %pxds, %pxds, 128;
+    add.u32 %nblks, %nblks, -2;
+    bra LOOP2;
 
 LOOP:
     setp.eq.u32 %p1, %nblks, 0;
