@@ -1,0 +1,91 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_rmsnorm_256: block=256, grid=(B,1,1), regs<=48, shmem=1024
+.visible .entry k_rmsnorm_256(
+    .param .u64 p_x,
+    .param .u64 p_w,
+    .param .u64 p_y,
+    .param .u32 p_dim,
+    .param .f32 p_eps,
+    .param .f32 p_inv_dim
+)
+{
+    .shared .align 16 .f32 smem[8];
+    .reg .pred %p0, %p1;
+    .reg .b32 %_saddr;
+    .reg .b32 %tx, %b, %lane, %warp, %dim, %i, %off;
+    .reg .b64 %x, %w, %y, %base, %xp, %wp, %yp;
+    .reg .f32 %eps, %invd, %ss, %t, %xv, %wv, %inv;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %b, %ctaid.x;
+    and.b32 %lane, %tx, 31;
+    shr.u32 %warp, %tx, 5;
+
+    ld.param.u64 %x, [p_x];
+    ld.param.u64 %w, [p_w];
+    ld.param.u64 %y, [p_y];
+    ld.param.u32 %dim, [p_dim];
+    ld.param.f32 %eps, [p_eps];
+    ld.param.f32 %invd, [p_inv_dim];
+
+    mul.wide.u32 %base, %b, %dim;
+    shl.b64 %base, %base, 2;
+    add.u64 %x, %x, %base;
+    add.u64 %y, %y, %base;
+
+    mov.f32 %ss, 0f00000000;
+    mov.u32 %i, %tx;
+L_SS:
+    setp.ge.u32 %p0, %i, %dim;
+    @%p0 bra L_RED;
+    mad.wide.u32 %xp, %i, 4, %x;
+    ld.global.f32 %xv, [%xp];
+    fma.rn.f32 %ss, %xv, %xv, %ss;
+    add.u32 %i, %i, 256;
+    bra L_SS;
+
+L_RED:
+    shfl.sync.bfly.b32 %t, %ss, 16, 31, 0xffffffff; add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 8,  31, 0xffffffff; add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 4,  31, 0xffffffff; add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 2,  31, 0xffffffff; add.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 1,  31, 0xffffffff; add.f32 %ss, %ss, %t;
+
+    setp.eq.u32 %p1, %lane, 0;
+    shl.b32 %off, %warp, 2;
+    mov.u32 %_saddr, smem; add.u32 %_saddr, %_saddr, %off;
+    @%p1 st.shared.f32 [%_saddr], %ss;
+    bar.sync 0;
+
+    ld.shared.f32 %ss, [smem + 0];
+    ld.shared.f32 %t,  [smem + 4];  add.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [smem + 8];  add.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [smem + 12]; add.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [smem + 16]; add.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [smem + 20]; add.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [smem + 24]; add.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [smem + 28]; add.f32 %ss, %ss, %t;
+
+    fma.rn.f32 %ss, %ss, %invd, %eps;
+    rsqrt.approx.ftz.f32 %inv, %ss;
+
+    mov.u32 %i, %tx;
+L_WR:
+    setp.ge.u32 %p0, %i, %dim;
+    @%p0 bra L_DONE;
+    mad.wide.u32 %xp, %i, 4, %x;
+    mad.wide.u32 %wp, %i, 4, %w;
+    mad.wide.u32 %yp, %i, 4, %y;
+    ld.global.f32 %xv, [%xp];
+    ld.global.f32 %wv, [%wp];
+    mul.f32 %xv, %xv, %inv;
+    mul.f32 %xv, %xv, %wv;
+    st.global.f32 [%yp], %xv;
+    add.u32 %i, %i, 256;
+    bra L_WR;
+L_DONE:
+    ret;
+}

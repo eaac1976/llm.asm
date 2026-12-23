@@ -1,0 +1,291 @@
+bits 64
+default rel
+global sass_begin, sass_end
+section .rodata
+align 256
+sass_begin:
+sm61_exit_stub:
+    dq 0x001f8000fc0007ff
+    dq 0xe30000000007000f ; EXIT
+    dq 0x50b0000000070f00 ; NOP
+    dq 0x50b0000000070f00 ; NOP
+    dq 0x001f8000fc0007ff
+    dq 0xe2400fffff07000f ; BRA self
+    dq 0x50b0000000070f00 ; NOP
+    dq 0x50b0000000070f00 ; NOP
+%macro SM61_STUB 1
+global %1
+%1 equ sm61_exit_stub
+%endmacro
+
+SM61_STUB k_add
+%include "ptx/k_argmax_fast_p1.inc"
+global k_argmax_fast_p1
+k_argmax_fast_p1 equ k_argmax_fast_p1_sm61
+%include "ptx/k_argmax_fast_p2.inc"
+global k_argmax_fast_p2
+k_argmax_fast_p2 equ k_argmax_fast_p2_sm61
+SM61_STUB k_argmax_tiles
+SM61_STUB k_argmax_token
+SM61_STUB k_attn128
+SM61_STUB k_attn256
+SM61_STUB k_attn_gate
+SM61_STUB k_attn_gate_128
+SM61_STUB k_attn_gate_128_half
+SM61_STUB k_attn_gate_256
+%include "ptx/k_attn_gate_256_half.inc"
+global k_attn_gate_256_half
+k_attn_gate_256_half equ k_attn_gate_256_half_sm61
+SM61_STUB k_attn_gate_256_half_q8_1
+SM61_STUB k_attn_gate_256_half_q8_1_qk
+SM61_STUB k_attn_gate_256_prefill
+SM61_STUB k_attn_gate_256_prefill_half
+SM61_STUB k_attn_gate_256_stripes
+SM61_STUB k_attn_merge_stripes
+SM61_STUB k_attn_merge_stripes_q8_1
+SM61_STUB k_conv4
+SM61_STUB k_conv4_l2_dec
+%include "ptx/k_conv4_l2_fused.inc"
+global k_conv4_l2_fused
+k_conv4_l2_fused equ k_conv4_l2_fused_sm61
+SM61_STUB k_delta128
+SM61_STUB k_delta128_conv4_dec
+SM61_STUB k_delta128_conv4_smem
+SM61_STUB k_delta128_conv4_smem_norm
+SM61_STUB k_delta128_dec
+%include "ptx/k_delta128_fast.inc"
+global k_delta128_fast
+k_delta128_fast equ k_delta128_fast_sm61
+SM61_STUB k_delta128_prefill
+SM61_STUB k_delta128_prefill_c2
+SM61_STUB k_delta128_prefill_c4
+SM61_STUB k_delta_chunk_prep
+SM61_STUB k_delta_chunk_state
+SM61_STUB k_delta_gates_log_precompute
+SM61_STUB k_delta_gates_precompute
+SM61_STUB k_embed_q8_fast
+SM61_STUB k_f32_to_bf16
+SM61_STUB k_f32_to_f16
+SM61_STUB k_flash256_decode
+SM61_STUB k_flash256_half
+SM61_STUB k_flash256_half_4w
+SM61_STUB k_flash256_half_pf
+SM61_STUB k_gemm_bf16_hmma_sm86
+SM61_STUB k_gemm_f16w_hmma_sk
+SM61_STUB k_gemm_f16wx_hmma_router
+SM61_STUB k_gemm_f16wx_hmma_sk
+SM61_STUB k_gemm_f32_hmma_sk
+SM61_STUB k_gemm_f32_hmma_sm86
+SM61_STUB k_gemm_imma_16x16_sk4_q8_0
+SM61_STUB k_gemm_imma_64x128_multi_q8_0
+SM61_STUB k_gemm_imma_64x128_q8_0
+SM61_STUB k_gemm_imma_64x128_sig_q8_0
+SM61_STUB k_gemm_imma_64x128_sk_q8_0
+SM61_STUB k_gemm_imma_q8_0
+SM61_STUB k_gemm_q4k_hmma_sk
+SM61_STUB k_gemm_q4k_hmma_sm86
+SM61_STUB k_gemm_q5k_hmma_sk
+SM61_STUB k_gemm_q5k_hmma_sm86
+SM61_STUB k_gemm_q6k_hmma_sk
+SM61_STUB k_gemm_q6k_hmma_sm86
+SM61_STUB k_gemm_q8_0_hmma_sm86
+SM61_STUB k_gemv_f32_4w
+%include "ptx/k_gemv_q4k_1w.inc"
+global k_gemv_q4k_1w
+k_gemv_q4k_1w equ k_gemv_q4k_1w_sm61
+%include "ptx/k_gemv_q5k_1w.inc"
+global k_gemv_q5k_1w
+k_gemv_q5k_1w equ k_gemv_q5k_1w_sm61
+SM61_STUB k_gemv_q5k_b2
+SM61_STUB k_gemv_q5k_b4
+SM61_STUB k_gemv_q5k_pair
+%include "ptx/k_gemv_q6k_1w.inc"
+global k_gemv_q6k_1w
+k_gemv_q6k_1w equ k_gemv_q6k_1w_sm61
+SM61_STUB k_gemv_q6k_b2
+SM61_STUB k_gemv_q6k_b4
+SM61_STUB k_gemv_q8_1w
+SM61_STUB k_gemv_q8_4w
+SM61_STUB k_gemv_q8_b2
+SM61_STUB k_gemv_q8_b4
+SM61_STUB k_gemv_q8_dp4a
+SM61_STUB k_gemv_q8_dp4a_k2048
+SM61_STUB k_gemv_q8_dp4a_k2048_l1
+SM61_STUB k_gemv_q8_dp4a_k4096
+SM61_STUB k_gemv_q8_dp4a_k4096_2w
+SM61_STUB k_gemv_q8_dp4a_k4096_2w_l2
+SM61_STUB k_gemv_q8_dp4a_k4096_4w
+SM61_STUB k_gemv_q8_dp4a_k4096_l1
+SM61_STUB k_gemv_q8_dp4a_k4096_l1w2
+SM61_STUB k_gemv_q8_dp4a_pair
+SM61_STUB k_gemv_q8_planar
+SM61_STUB k_gemv_q8_swiglu_1w
+SM61_STUB k_gemv_q8_swiglu_4w
+SM61_STUB k_hc_broadcast
+SM61_STUB k_hc_down_silu
+SM61_STUB k_hc_gate_mean
+SM61_STUB k_hc_norm4
+SM61_STUB k_hc_write
+SM61_STUB k_l2_128
+SM61_STUB k_matvec_q6_k_pair
+%include "ptx/k_matvec_q6_k_q8_1.inc"
+global k_matvec_q6_k_q8_1
+k_matvec_q6_k_q8_1 equ k_matvec_q6_k_q8_1_sm61
+SM61_STUB k_matvec_q6_k_q8_1_argmax
+SM61_STUB k_matvec_q6_k_q8_1_argmax46
+SM61_STUB k_moe_bucket_512
+SM61_STUB k_moe_bucket_fast_p1
+SM61_STUB k_moe_bucket_fast_p2
+SM61_STUB k_moe_bucket_fast_p2z
+SM61_STUB k_moe_bucket_fast_p3
+SM61_STUB k_moe_bucket_p1_cnt
+SM61_STUB k_moe_bucket_p2_scan
+SM61_STUB k_moe_bucket_p3_scatter
+SM61_STUB k_moe_down_q4k_accum
+SM61_STUB k_moe_down_q5k_accum
+SM61_STUB k_moe_down_q5k_q8_shared_2w
+SM61_STUB k_moe_down_q5k_q8_shared_2w_ef
+SM61_STUB k_moe_down_q5k_shared_2w
+SM61_STUB k_moe_down_q5k_shared_4w
+SM61_STUB k_moe_down_q5k_shared_accum
+SM61_STUB k_moe_down_q5k_shared_pf
+SM61_STUB k_moe_gate_up_dp4a
+SM61_STUB k_moe_gate_up_dp4a_softmax
+SM61_STUB k_moe_gate_up_swiglu_iq4xs
+SM61_STUB k_moe_gate_up_swiglu_iq4xs_pairs
+SM61_STUB k_moe_gate_up_swiglu_q4k
+SM61_STUB k_moe_grouped_iq4xs_hmma
+SM61_STUB k_moe_grouped_q4k_down_hmma
+SM61_STUB k_moe_grouped_q4k_down_hmma_sm120
+SM61_STUB k_moe_grouped_q4k_down_hmma_sm120_f16
+SM61_STUB k_moe_grouped_q4k_hmma
+SM61_STUB k_moe_grouped_q4k_hmma_sm120
+SM61_STUB k_moe_grouped_q4k_hmma_sm120_f16
+SM61_STUB k_moe_grouped_q5k_gu_hmma
+SM61_STUB k_moe_grouped_q5k_hmma
+SM61_STUB k_moe_grouped_q5k_hmma_sm120
+SM61_STUB k_moe_grouped_q5k_hmma_sm120_f16
+SM61_STUB k_moe_gu_q8out
+SM61_STUB k_moe_gu_q8out_rank
+SM61_STUB k_moe_gu_shared_dp4a_bal
+SM61_STUB k_moe_gu_shared_dp4a_bal_rank
+SM61_STUB k_moe_gu_shared_dp4a_l1p2
+SM61_STUB k_moe_gu_shared_dp4a_smem
+SM61_STUB k_moe_gu_shared_dp4a_softmax
+SM61_STUB k_moe_router_topk_256
+SM61_STUB k_moe_router_topk_bkt
+SM61_STUB k_moe_router_topk_sm86
+SM61_STUB k_moe_scatter_add
+SM61_STUB k_moe_scatter_add_t8
+SM61_STUB k_mtp_eh_combine
+SM61_STUB k_mtp_eh_q5k
+SM61_STUB k_mtp_pack_eh
+%include "ptx/k_mv_q4kg.inc"
+global k_mv_q4kg
+k_mv_q4kg equ k_mv_q4kg_sm61
+%include "ptx/k_mv_q5kg.inc"
+global k_mv_q5kg
+k_mv_q5kg equ k_mv_q5kg_sm61
+SM61_STUB k_norm
+%include "ptx/k_norm_quant256.inc"
+global k_norm_quant256
+k_norm_quant256 equ k_norm_quant256_sm61
+SM61_STUB k_norm_quant256_l2el
+SM61_STUB k_ple_conv_add
+SM61_STUB k_ple_gate_bcast
+SM61_STUB k_profile_marker
+SM61_STUB k_q8_planar
+SM61_STUB k_qk_norm_rope_kv
+%include "ptx/k_qk_norm_rope_kv_half.inc"
+global k_qk_norm_rope_kv_half
+k_qk_norm_rope_kv_half equ k_qk_norm_rope_kv_half_sm61
+%include "ptx/k_quant_q8_1_vec.inc"
+global k_quant_q8_1_vec
+k_quant_q8_1_vec equ k_quant_q8_1_vec_sm61
+SM61_STUB k_quant_q8_batch
+SM61_STUB k_quant_q8_xs_batch
+%include "ptx/k_rmsnorm_256.inc"
+global k_rmsnorm_256
+k_rmsnorm_256 equ k_rmsnorm_256_sm61
+SM61_STUB k_rmsnorm_quant_q8_batch
+SM61_STUB k_rmsnorm_sigmoid_heads
+%include "ptx/k_rmsnorm_swiglu_heads.inc"
+global k_rmsnorm_swiglu_heads
+k_rmsnorm_swiglu_heads equ k_rmsnorm_swiglu_heads_sm61
+SM61_STUB k_rmsnorm_swiglu_heads_q8_1
+SM61_STUB k_rmsnorm_swiglu_heads_q8_1_cs
+SM61_STUB k_rmsnorm_swiglu_heads_q8_batch
+SM61_STUB k_rope
+SM61_STUB k_router_bf16_gemv2048
+SM61_STUB k_router_bf16_rank
+SM61_STUB k_router_gemv2048
+SM61_STUB k_router_gemv2048_rank
+SM61_STUB k_router_norm_bf16
+SM61_STUB k_router_norm_bf16_c130
+SM61_STUB k_router_norm_bf16_rank
+SM61_STUB k_router_norm_bf16_rank_pf
+SM61_STUB k_router_norm_gemv2048_rank
+SM61_STUB k_router_rank256
+SM61_STUB k_shared_gate
+SM61_STUB k_shared_gu_q8_dp4a
+%include "ptx/k_swiglu.inc"
+global k_swiglu
+k_swiglu equ k_swiglu_sm61
+SM61_STUB k_swiglu_batch_f32
+%include "ptx/k_swiglu_q8_1_vec.inc"
+global k_swiglu_q8_1_vec
+k_swiglu_q8_1_vec equ k_swiglu_q8_1_vec_sm61
+SM61_STUB k_swiglu_quant_q8_batch
+SM61_STUB k_swiglu_quant_q8_xs_batch
+%include "ptx/k_vec_add_128.inc"
+global k_vec_add_128
+k_vec_add_128 equ k_vec_add_128_sm61
+SM61_STUB k_vram_copy_128
+
+
+SM61_STUB k_gemv_f32
+SM61_STUB k_gemv_f16
+SM61_STUB k_gemv_q8
+SM61_STUB k_gemv_q4k
+SM61_STUB k_gemv_q5k
+SM61_STUB k_gemv_q6k
+SM61_STUB k_gemv_iq4xs
+SM61_STUB k_gemv_bf16
+SM61_STUB k_embed_f32
+SM61_STUB k_embed_f16
+SM61_STUB k_embed_q8
+SM61_STUB k_embed_q4k
+SM61_STUB k_embed_q5k
+%include "ptx/k_embed_q6k.inc"
+global k_embed_q6k
+k_embed_q6k equ k_embed_q6k_sm61
+SM61_STUB k_embed_iq4xs
+SM61_STUB k_embed_bf16
+SM61_STUB k_moe_expert_gate_up_swiglu_f32
+SM61_STUB k_moe_expert_gate_up_swiglu_f16
+SM61_STUB k_moe_expert_gate_up_swiglu_q8
+SM61_STUB k_moe_expert_gate_up_swiglu_q4k
+SM61_STUB k_moe_expert_gate_up_swiglu_q5k
+SM61_STUB k_moe_expert_gate_up_swiglu_q6k
+SM61_STUB k_moe_expert_gate_up_swiglu_iq4xs
+SM61_STUB k_moe_expert_gate_up_swiglu_bf16
+SM61_STUB k_moe_expert_down_accum_f32
+SM61_STUB k_moe_expert_down_accum_f16
+SM61_STUB k_moe_expert_down_accum_q8
+SM61_STUB k_moe_expert_down_accum_q4k
+SM61_STUB k_moe_expert_down_accum_q5k
+SM61_STUB k_moe_expert_down_accum_q6k
+SM61_STUB k_moe_expert_down_accum_iq4xs
+SM61_STUB k_moe_expert_down_accum_bf16
+
+align 256
+sass_end:
+
+global pack_prefill_gemm_tab, pack_prefill_gemm_n, gpu_sm_count
+pack_prefill_gemm_tab:
+    dq 0
+pack_prefill_gemm_n:
+    dq 0
+section .data
+gpu_sm_count:
+    dd 6

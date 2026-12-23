@@ -1,0 +1,78 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_rmsnorm_swiglu_heads: block=128, grid=(hvalue, T, 1), regs<=32, shmem=1024
+.visible .entry k_rmsnorm_swiglu_heads(
+    .param .u64 p_sout,
+    .param .u64 p_w,
+    .param .u64 p_sz,
+    .param .u64 p_snorm,
+    .param .u32 p_vw,
+    .param .f32 p_eps
+)
+{
+    .shared .align 16 .f32 smem[4];
+    .reg .pred %p0;
+    .reg .b32 %_saddr;
+    .reg .b32 %tx, %h, %b, %lane, %warp, %vw, %idx, %off;
+    .reg .b64 %sout, %w, %sz, %snorm, %p64;
+    .reg .f32 %eps, %sv, %wv, %zv, %sig, %ss, %sh;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %h, %ctaid.x;
+    mov.u32 %b, %ctaid.y;
+    and.b32 %lane, %tx, 31;
+    shr.u32 %warp, %tx, 5;
+
+    ld.param.u64 %sout, [p_sout];
+    ld.param.u64 %w, [p_w];
+    ld.param.u64 %sz, [p_sz];
+    ld.param.u64 %snorm, [p_snorm];
+    ld.param.u32 %vw, [p_vw];
+    ld.param.f32 %eps, [p_eps];
+
+    mad.lo.u32 %idx, %h, 128, %tx;
+    mad.lo.u32 %idx, %b, %vw, %idx;
+
+    mad.wide.u32 %p64, %idx, 4, %sout;
+    ld.global.f32 %sv, [%p64];
+    mad.wide.u32 %p64, %tx, 4, %w;
+    ld.global.f32 %wv, [%p64];
+    mad.wide.u32 %p64, %idx, 4, %sz;
+    ld.global.f32 %zv, [%p64];
+
+    // RMSNorm over 128 elements
+    mul.f32 %ss, %sv, %sv;
+    shfl.sync.bfly.b32 %sh, %ss, 16, 31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    shfl.sync.bfly.b32 %sh, %ss, 8,  31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    shfl.sync.bfly.b32 %sh, %ss, 4,  31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    shfl.sync.bfly.b32 %sh, %ss, 2,  31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    shfl.sync.bfly.b32 %sh, %ss, 1,  31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    setp.eq.u32 %p0, %lane, 0;
+    shl.b32 %off, %warp, 2;
+    mov.u32 %_saddr, smem; add.u32 %_saddr, %_saddr, %off;
+    @%p0 st.shared.f32 [%_saddr], %ss;
+    bar.sync 0;
+
+    ld.shared.f32 %ss, [smem + 0];
+    ld.shared.f32 %sh, [smem + 4];  add.f32 %ss, %ss, %sh;
+    ld.shared.f32 %sh, [smem + 8];  add.f32 %ss, %ss, %sh;
+    ld.shared.f32 %sh, [smem + 12]; add.f32 %ss, %ss, %sh;
+    fma.rn.f32 %ss, %ss, 0f3C000000, %eps;  // 1/128
+    rsqrt.approx.ftz.f32 %ss, %ss;
+
+    // SiLU(z)
+    mul.f32 %sig, %zv, 0fBFB8AA3B;
+    ex2.approx.ftz.f32 %sig, %sig;
+    add.f32 %sig, %sig, 0f3F800000;
+    rcp.approx.ftz.f32 %sig, %sig;
+    mul.f32 %sig, %zv, %sig;
+
+    mul.f32 %sv, %sv, %ss;
+    mul.f32 %sv, %sv, %wv;
+    mul.f32 %sv, %sv, %sig;
+    mad.wide.u32 %p64, %idx, 4, %snorm;
+    st.global.f32 [%p64], %sv;
+    ret;
+}

@@ -1,0 +1,100 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_argmax_fast_p2: block=128, grid=(1,1,1), regs<=32, shmem=1024
+.visible .entry k_argmax_fast_p2(
+    .param .u64 p_scratch,
+    .param .u64 p_out,
+    .param .u32 p_count
+)
+{
+    .shared .align 16 .f32 s_val[4];
+    .shared .align 16 .u32 s_id[4];
+    .reg .pred %p0, %p1, %p2, %p3;
+    .reg .b32 %_saddr;
+    .reg .b32 %tx, %lane, %warp, %count, %best_id, %cid, %off;
+    .reg .b64 %scratch, %out, %p64;
+    .reg .f32 %best_val, %cv;
+
+    mov.u32 %tx, %tid.x;
+    and.b32 %lane, %tx, 31;
+    shr.u32 %warp, %tx, 5;
+
+    ld.param.u64 %scratch, [p_scratch];
+    ld.param.u64 %out, [p_out];
+    ld.param.u32 %count, [p_count];
+
+    mov.f32 %best_val, 0fFF800000;
+    mov.u32 %best_id, 0x7fffffff;
+    setp.lt.u32 %p0, %tx, %count;
+    mad.wide.u32 %p64, %tx, 8, %scratch;
+    @%p0 ld.global.f32 %best_val, [%p64];
+    @%p0 ld.global.u32 %best_id, [%p64 + 4];
+
+    // 16, 8, 4, 2, 1
+    shfl.sync.bfly.b32 %cv, %best_val, 16, 31, 0xffffffff;
+    shfl.sync.bfly.b32 %cid, %best_id, 16, 31, 0xffffffff;
+    setp.gt.f32 %p1, %cv, %best_val; setp.eq.f32 %p2, %cv, %best_val; setp.lt.u32 %p3, %cid, %best_id;
+    and.pred %p2, %p2, %p3; or.pred %p1, %p1, %p2;
+    selp.f32 %best_val, %cv, %best_val, %p1; selp.u32 %best_id, %cid, %best_id, %p1;
+
+    shfl.sync.bfly.b32 %cv, %best_val, 8, 31, 0xffffffff;
+    shfl.sync.bfly.b32 %cid, %best_id, 8, 31, 0xffffffff;
+    setp.gt.f32 %p1, %cv, %best_val; setp.eq.f32 %p2, %cv, %best_val; setp.lt.u32 %p3, %cid, %best_id;
+    and.pred %p2, %p2, %p3; or.pred %p1, %p1, %p2;
+    selp.f32 %best_val, %cv, %best_val, %p1; selp.u32 %best_id, %cid, %best_id, %p1;
+
+    shfl.sync.bfly.b32 %cv, %best_val, 4, 31, 0xffffffff;
+    shfl.sync.bfly.b32 %cid, %best_id, 4, 31, 0xffffffff;
+    setp.gt.f32 %p1, %cv, %best_val; setp.eq.f32 %p2, %cv, %best_val; setp.lt.u32 %p3, %cid, %best_id;
+    and.pred %p2, %p2, %p3; or.pred %p1, %p1, %p2;
+    selp.f32 %best_val, %cv, %best_val, %p1; selp.u32 %best_id, %cid, %best_id, %p1;
+
+    shfl.sync.bfly.b32 %cv, %best_val, 2, 31, 0xffffffff;
+    shfl.sync.bfly.b32 %cid, %best_id, 2, 31, 0xffffffff;
+    setp.gt.f32 %p1, %cv, %best_val; setp.eq.f32 %p2, %cv, %best_val; setp.lt.u32 %p3, %cid, %best_id;
+    and.pred %p2, %p2, %p3; or.pred %p1, %p1, %p2;
+    selp.f32 %best_val, %cv, %best_val, %p1; selp.u32 %best_id, %cid, %best_id, %p1;
+
+    shfl.sync.bfly.b32 %cv, %best_val, 1, 31, 0xffffffff;
+    shfl.sync.bfly.b32 %cid, %best_id, 1, 31, 0xffffffff;
+    setp.gt.f32 %p1, %cv, %best_val; setp.eq.f32 %p2, %cv, %best_val; setp.lt.u32 %p3, %cid, %best_id;
+    and.pred %p2, %p2, %p3; or.pred %p1, %p1, %p2;
+    selp.f32 %best_val, %cv, %best_val, %p1; selp.u32 %best_id, %cid, %best_id, %p1;
+
+    setp.eq.u32 %p0, %lane, 0;
+    shl.b32 %off, %warp, 2;
+    mov.u32 %_saddr, s_val; add.u32 %_saddr, %_saddr, %off;
+    @%p0 st.shared.f32 [%_saddr], %best_val;
+    mov.u32 %_saddr, s_id; add.u32 %_saddr, %_saddr, %off;
+    @%p0 st.shared.u32 [%_saddr], %best_id;
+    bar.sync 0;
+
+    setp.ne.u32 %p0, %tx, 0;
+    @%p0 ret;
+
+    ld.shared.f32 %best_val, [s_val + 0];
+    ld.shared.u32 %best_id, [s_id + 0];
+
+    ld.shared.f32 %cv, [s_val + 4];
+    ld.shared.u32 %cid, [s_id + 4];
+    setp.gt.f32 %p1, %cv, %best_val; setp.eq.f32 %p2, %cv, %best_val; setp.lt.u32 %p3, %cid, %best_id;
+    and.pred %p2, %p2, %p3; or.pred %p1, %p1, %p2;
+    selp.f32 %best_val, %cv, %best_val, %p1; selp.u32 %best_id, %cid, %best_id, %p1;
+
+    ld.shared.f32 %cv, [s_val + 8];
+    ld.shared.u32 %cid, [s_id + 8];
+    setp.gt.f32 %p1, %cv, %best_val; setp.eq.f32 %p2, %cv, %best_val; setp.lt.u32 %p3, %cid, %best_id;
+    and.pred %p2, %p2, %p3; or.pred %p1, %p1, %p2;
+    selp.f32 %best_val, %cv, %best_val, %p1; selp.u32 %best_id, %cid, %best_id, %p1;
+
+    ld.shared.f32 %cv, [s_val + 12];
+    ld.shared.u32 %cid, [s_id + 12];
+    setp.gt.f32 %p1, %cv, %best_val; setp.eq.f32 %p2, %cv, %best_val; setp.lt.u32 %p3, %cid, %best_id;
+    and.pred %p2, %p2, %p3; or.pred %p1, %p1, %p2;
+    selp.f32 %best_val, %cv, %best_val, %p1; selp.u32 %best_id, %cid, %best_id, %p1;
+
+    st.global.u32 [%out], %best_id;
+    ret;
+}

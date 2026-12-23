@@ -1,0 +1,175 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_embed_q6k: 1 warp (block=32, grid=(1,1,1))
+// Params: [0x00] w_va, [0x08] unused, [0x10] y_va, [0x18] id_va, [0x20] K (u64/u32), [0x28] row_stride (u64/u32)
+.visible .entry k_embed_q6k(
+    .param .u64 p_w,
+    .param .u64 p_unused,
+    .param .u64 p_y,
+    .param .u64 p_id,
+    .param .u64 p_K,
+    .param .u64 p_rstr
+)
+{
+    .reg .pred %p0, %p_loop;
+    .reg .b32 %tx, %id, %K, %rstr, %nblk, %b, %n, %is, %ql0, %ql1, %qh0, %q, %sc, %du;
+    .reg .b32 %off_q, %elem, %sh;
+    .reg .b64 %w, %y, %idp, %row, %bp, %yp, %tmp64;
+    .reg .f32 %d, %scf, %qf, %val;
+    .reg .b16 %dh;
+
+    mov.u32 %tx, %tid.x;
+    ld.param.u64 %w, [p_w];
+    ld.param.u64 %y, [p_y];
+    ld.param.u64 %idp, [p_id];
+    ld.param.u32 %K, [p_K];
+    ld.param.u32 %rstr, [p_rstr];
+
+    ld.global.u32 %id, [%idp];
+    mad.wide.u32 %row, %id, %rstr, %w;
+    shr.u32 %nblk, %K, 8;
+    shr.u32 %is, %tx, 4;
+
+    mov.u32 %b, 0;
+L_BLK:
+    setp.ge.u32 %p_loop, %b, %nblk;
+    @%p_loop bra L_DONE;
+
+    mad.wide.u32 %bp, %b, 210, %row;
+    ld.global.u16 %dh, [%bp + 208];
+    cvt.f32.f16 %d, %dh;
+
+    shl.b32 %elem, %b, 8;
+    add.u32 %elem, %elem, %tx;
+    mad.wide.u32 %yp, %elem, 4, %y;
+
+    // n = 0 (elements 0..127)
+    cvt.u64.u32 %tmp64, %tx;
+    add.u64 %tmp64, %bp, %tmp64;
+    ld.global.u8 %ql0, [%tmp64];
+    ld.global.u8 %ql1, [%tmp64 + 32];
+    ld.global.u8 %qh0, [%tmp64 + 128];
+
+    // q1
+    and.b32 %q, %ql0, 15;
+    bfe.u32 %sh, %qh0, 0, 2;
+    shl.b32 %sh, %sh, 4;
+    or.b32 %q, %q, %sh;
+    add.s32 %q, %q, -32;
+    cvt.rn.f32.s32 %qf, %q;
+    cvt.u64.u32 %tmp64, %is;
+    add.u64 %tmp64, %bp, %tmp64;
+    ld.global.s8 %sc, [%tmp64 + 192];
+    cvt.rn.f32.s32 %scf, %sc;
+    mul.f32 %val, %d, %scf;
+    mul.f32 %val, %val, %qf;
+    st.global.f32 [%yp], %val;
+
+    // q2
+    and.b32 %q, %ql1, 15;
+    bfe.u32 %sh, %qh0, 2, 2;
+    shl.b32 %sh, %sh, 4;
+    or.b32 %q, %q, %sh;
+    add.s32 %q, %q, -32;
+    cvt.rn.f32.s32 %qf, %q;
+    ld.global.s8 %sc, [%tmp64 + 194];
+    cvt.rn.f32.s32 %scf, %sc;
+    mul.f32 %val, %d, %scf;
+    mul.f32 %val, %val, %qf;
+    st.global.f32 [%yp + 128], %val;
+
+    // q3
+    shr.u32 %q, %ql0, 4;
+    bfe.u32 %sh, %qh0, 4, 2;
+    shl.b32 %sh, %sh, 4;
+    or.b32 %q, %q, %sh;
+    add.s32 %q, %q, -32;
+    cvt.rn.f32.s32 %qf, %q;
+    ld.global.s8 %sc, [%tmp64 + 196];
+    cvt.rn.f32.s32 %scf, %sc;
+    mul.f32 %val, %d, %scf;
+    mul.f32 %val, %val, %qf;
+    st.global.f32 [%yp + 256], %val;
+
+    // q4
+    shr.u32 %q, %ql1, 4;
+    bfe.u32 %sh, %qh0, 6, 2;
+    shl.b32 %sh, %sh, 4;
+    or.b32 %q, %q, %sh;
+    add.s32 %q, %q, -32;
+    cvt.rn.f32.s32 %qf, %q;
+    ld.global.s8 %sc, [%tmp64 + 198];
+    cvt.rn.f32.s32 %scf, %sc;
+    mul.f32 %val, %d, %scf;
+    mul.f32 %val, %val, %qf;
+    st.global.f32 [%yp + 384], %val;
+
+    // n = 1 (elements 128..255)
+    cvt.u64.u32 %tmp64, %tx;
+    add.u64 %tmp64, %bp, %tmp64;
+    ld.global.u8 %ql0, [%tmp64 + 64];
+    ld.global.u8 %ql1, [%tmp64 + 96];
+    ld.global.u8 %qh0, [%tmp64 + 160];
+
+    cvt.u64.u32 %tmp64, %is;
+    add.u64 %tmp64, %bp, %tmp64;
+
+    // q1
+    and.b32 %q, %ql0, 15;
+    bfe.u32 %sh, %qh0, 0, 2;
+    shl.b32 %sh, %sh, 4;
+    or.b32 %q, %q, %sh;
+    add.s32 %q, %q, -32;
+    cvt.rn.f32.s32 %qf, %q;
+    ld.global.s8 %sc, [%tmp64 + 200];
+    cvt.rn.f32.s32 %scf, %sc;
+    mul.f32 %val, %d, %scf;
+    mul.f32 %val, %val, %qf;
+    st.global.f32 [%yp + 512], %val;
+
+    // q2
+    and.b32 %q, %ql1, 15;
+    bfe.u32 %sh, %qh0, 2, 2;
+    shl.b32 %sh, %sh, 4;
+    or.b32 %q, %q, %sh;
+    add.s32 %q, %q, -32;
+    cvt.rn.f32.s32 %qf, %q;
+    ld.global.s8 %sc, [%tmp64 + 202];
+    cvt.rn.f32.s32 %scf, %sc;
+    mul.f32 %val, %d, %scf;
+    mul.f32 %val, %val, %qf;
+    st.global.f32 [%yp + 640], %val;
+
+    // q3
+    shr.u32 %q, %ql0, 4;
+    bfe.u32 %sh, %qh0, 4, 2;
+    shl.b32 %sh, %sh, 4;
+    or.b32 %q, %q, %sh;
+    add.s32 %q, %q, -32;
+    cvt.rn.f32.s32 %qf, %q;
+    ld.global.s8 %sc, [%tmp64 + 204];
+    cvt.rn.f32.s32 %scf, %sc;
+    mul.f32 %val, %d, %scf;
+    mul.f32 %val, %val, %qf;
+    st.global.f32 [%yp + 768], %val;
+
+    // q4
+    shr.u32 %q, %ql1, 4;
+    bfe.u32 %sh, %qh0, 6, 2;
+    shl.b32 %sh, %sh, 4;
+    or.b32 %q, %q, %sh;
+    add.s32 %q, %q, -32;
+    cvt.rn.f32.s32 %qf, %q;
+    ld.global.s8 %sc, [%tmp64 + 206];
+    cvt.rn.f32.s32 %scf, %sc;
+    mul.f32 %val, %d, %scf;
+    mul.f32 %val, %val, %qf;
+    st.global.f32 [%yp + 896], %val;
+
+    add.u32 %b, %b, 1;
+    bra L_BLK;
+L_DONE:
+    ret;
+}

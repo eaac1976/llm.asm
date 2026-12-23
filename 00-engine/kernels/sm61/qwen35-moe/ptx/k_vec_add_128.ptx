@@ -1,0 +1,64 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_vec_add_128: block=128, grid=(ceil(N/512),1,1), regs<=24, shmem=1024
+.visible .entry k_vec_add_128(
+    .param .u64 p_a,
+    .param .u64 p_b,
+    .param .u64 p_dst,
+    .param .u32 p_N
+)
+{
+    .reg .pred %p0, %p1;
+    .reg .b32 %tx, %cta, %idx, %N, %rem;
+    .reg .b64 %a, %b, %dst, %off;
+    .reg .f32 %a0, %a1, %a2, %a3, %b0, %b1, %b2, %b3;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %cta, %ctaid.x;
+    mad.lo.u32 %idx, %cta, 128, %tx;
+    shl.b32 %idx, %idx, 2;
+
+    ld.param.u32 %N, [p_N];
+    setp.ge.u32 %p0, %idx, %N;
+    @%p0 ret;
+
+    ld.param.u64 %a, [p_a];
+    ld.param.u64 %b, [p_b];
+    ld.param.u64 %dst, [p_dst];
+    mul.wide.u32 %off, %idx, 4;
+    add.u64 %a, %a, %off;
+    add.u64 %b, %b, %off;
+    add.u64 %dst, %dst, %off;
+
+    sub.u32 %rem, %N, %idx;
+    setp.lt.u32 %p1, %rem, 4;
+    @%p1 bra L_TAIL;
+
+    ld.global.v4.f32 {%a0, %a1, %a2, %a3}, [%a];
+    ld.global.v4.f32 {%b0, %b1, %b2, %b3}, [%b];
+    add.f32 %a0, %a0, %b0;
+    add.f32 %a1, %a1, %b1;
+    add.f32 %a2, %a2, %b2;
+    add.f32 %a3, %a3, %b3;
+    st.global.v4.f32 [%dst], {%a0, %a1, %a2, %a3};
+    ret;
+
+L_TAIL:
+    ld.global.f32 %a0, [%a];
+    ld.global.f32 %b0, [%b];
+    add.f32 %a0, %a0, %b0;
+    st.global.f32 [%dst], %a0;
+    setp.lt.u32 %p1, %rem, 2; @%p1 ret;
+    ld.global.f32 %a0, [%a + 4];
+    ld.global.f32 %b0, [%b + 4];
+    add.f32 %a0, %a0, %b0;
+    st.global.f32 [%dst + 4], %a0;
+    setp.lt.u32 %p1, %rem, 3; @%p1 ret;
+    ld.global.f32 %a0, [%a + 8];
+    ld.global.f32 %b0, [%b + 8];
+    add.f32 %a0, %a0, %b0;
+    st.global.f32 [%dst + 8], %a0;
+    ret;
+}

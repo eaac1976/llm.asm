@@ -1,0 +1,209 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_qk_norm_rope_kv_half: block=128, grid=(nhead+2*nkv, T, 1), regs<=40, shmem=1024
+// Q -> f32 sq_out; K/V -> f16 k_cache/v_cache at start_pos + b
+.visible .entry k_qk_norm_rope_kv_half(
+    .param .u64 p_sqkv,
+    .param .u64 p_sk_in,
+    .param .u64 p_sv_in,
+    .param .u64 p_sq_out,
+    .param .u64 p_kcache,
+    .param .u64 p_vcache,
+    .param .u64 p_qn,
+    .param .u64 p_kn,
+    .param .u64 p_rope,
+    .param .u64 p_state,
+    .param .u32 p_nhead,
+    .param .u32 p_nkv,
+    .param .u32 p_hdim,
+    .param .u32 p_rdim,
+    .param .f32 p_eps,
+    .param .f32 p_invh
+)
+{
+    .shared .align 16 .f32 smem[256];
+    .reg .pred %p0, %p_q, %p_h256, %p_rot, %p_t0, %p_t1;
+    .reg .b32 %_saddr;
+    .reg .b32 %tx, %cta, %b, %lane, %warp, %nhead, %nkv, %hdim, %rdim, %half;
+    .reg .b32 %spos, %nk, %kvw, %qw, %idx, %kh, %vh, %off, %tx2;
+    .reg .b64 %state, %in_p, %out_p, %w_p, %rope, %tmp64;
+    .reg .f32 %eps, %invh, %xlo, %xhi, %wlo, %whi, %ss, %sh, %v1, %cs, %sn, %r0, %r1;
+    .reg .b16 %h0, %h1;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %cta, %ctaid.x;
+    mov.u32 %b, %ctaid.y;
+    and.b32 %lane, %tx, 31;
+    shr.u32 %warp, %tx, 5;
+
+    ld.param.u64 %state, [p_state];
+    ld.global.u32 %spos, [%state + 4];
+
+    ld.param.u32 %nhead, [p_nhead];
+    ld.param.u32 %nkv, [p_nkv];
+    ld.param.u32 %hdim, [p_hdim];
+    ld.param.u32 %rdim, [p_rdim];
+    ld.param.f32 %eps, [p_eps];
+    ld.param.f32 %invh, [p_invh];
+
+    setp.eq.u32 %p_h256, %hdim, 256;
+    add.u32 %nk, %nhead, %nkv;
+    mul.lo.u32 %kvw, %nkv, %hdim;
+    setp.ge.u32 %p0, %cta, %nk;
+    @%p0 bra L_VCOPY;
+
+    setp.lt.u32 %p_q, %cta, %nhead;
+    @!%p_q bra L_IS_K;
+
+    // Q head
+    ld.param.u64 %in_p, [p_sqkv];
+    ld.param.u64 %out_p, [p_sq_out];
+    ld.param.u64 %w_p, [p_qn];
+    mul.lo.u32 %qw, %nhead, %hdim;
+    mul.lo.u32 %idx, %b, %qw;
+    mad.lo.u32 %idx, %cta, %hdim, %idx;
+    shl.b32 %off, %idx, 1;
+    mad.wide.u32 %in_p, %off, 4, %in_p;
+    mad.wide.u32 %out_p, %idx, 4, %out_p;
+    bra L_NORM;
+
+L_IS_K:
+    sub.u32 %kh, %cta, %nhead;
+    ld.param.u64 %in_p, [p_sk_in];
+    ld.param.u64 %out_p, [p_kcache];
+    ld.param.u64 %w_p, [p_kn];
+    mul.lo.u32 %idx, %b, %kvw;
+    mad.lo.u32 %idx, %kh, %hdim, %idx;
+    mad.wide.u32 %in_p, %idx, 4, %in_p;
+    add.u32 %off, %spos, %b;
+    mul.lo.u32 %off, %off, %kvw;
+    mad.lo.u32 %off, %kh, %hdim, %off;
+    mad.wide.u32 %out_p, %off, 2, %out_p;
+
+L_NORM:
+    mad.wide.u32 %tmp64, %tx, 4, %in_p;
+    ld.global.f32 %xlo, [%tmp64];
+    mov.f32 %xhi, 0f00000000;
+    @%p_h256 ld.global.f32 %xhi, [%tmp64 + 512];
+
+    mad.wide.u32 %tmp64, %tx, 4, %w_p;
+    ld.global.f32 %wlo, [%tmp64];
+    mov.f32 %whi, 0f00000000;
+    @%p_h256 ld.global.f32 %whi, [%tmp64 + 512];
+
+    mul.f32 %ss, %xlo, %xlo;
+    @%p_h256 fma.rn.f32 %ss, %xhi, %xhi, %ss;
+
+    shfl.sync.bfly.b32 %sh, %ss, 16, 31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    shfl.sync.bfly.b32 %sh, %ss, 8,  31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    shfl.sync.bfly.b32 %sh, %ss, 4,  31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    shfl.sync.bfly.b32 %sh, %ss, 2,  31, 0xffffffff; add.f32 %ss, %ss, %sh;
+    shfl.sync.bfly.b32 %sh, %ss, 1,  31, 0xffffffff; add.f32 %ss, %ss, %sh;
+
+    setp.eq.u32 %p0, %lane, 0;
+    shl.b32 %off, %warp, 2;
+    mov.u32 %_saddr, smem; add.u32 %_saddr, %_saddr, %off;
+    @%p0 st.shared.f32 [%_saddr], %ss;
+    bar.sync 0;
+
+    ld.shared.f32 %ss, [smem + 0];
+    ld.shared.f32 %sh, [smem + 4];  add.f32 %ss, %ss, %sh;
+    ld.shared.f32 %sh, [smem + 8];  add.f32 %ss, %ss, %sh;
+    ld.shared.f32 %sh, [smem + 12]; add.f32 %ss, %ss, %sh;
+    fma.rn.f32 %ss, %ss, %invh, %eps;
+    rsqrt.approx.ftz.f32 %ss, %ss;
+
+    mul.f32 %xlo, %xlo, %ss; mul.f32 %xlo, %xlo, %wlo;
+    @%p_h256 mul.f32 %xhi, %xhi, %ss;
+    @%p_h256 mul.f32 %xhi, %xhi, %whi;
+
+    bar.sync 0;
+    shl.b32 %off, %tx, 2;
+    mov.u32 %_saddr, smem; add.u32 %_saddr, %_saddr, %off;
+    st.shared.f32 [%_saddr], %xlo;
+    mov.u32 %_saddr, smem; add.u32 %_saddr, %_saddr, %off;
+    @%p_h256 st.shared.f32 [%_saddr + 512], %xhi;
+    bar.sync 0;
+
+    shr.u32 %half, %rdim, 1;
+    setp.lt.u32 %p_rot, %tx, %half;
+    @!%p_rot bra L_TAIL;
+
+    add.u32 %tx2, %tx, %half;
+    shl.b32 %off, %tx2, 2;
+    mov.u32 %_saddr, smem; add.u32 %_saddr, %_saddr, %off;
+    ld.shared.f32 %v1, [%_saddr];
+
+    ld.param.u64 %rope, [p_rope];
+    mad.lo.u32 %idx, %b, %rdim, %tx;
+    mad.wide.u32 %tmp64, %idx, 4, %rope;
+    ld.global.f32 %cs, [%tmp64];
+    mad.wide.u32 %tmp64, %half, 4, %tmp64;
+    ld.global.f32 %sn, [%tmp64];
+
+    mul.f32 %r0, %xlo, %cs;
+    mul.f32 %sh, %v1, %sn;
+    sub.f32 %r0, %r0, %sh;
+    mul.f32 %r1, %v1, %cs;
+    fma.rn.f32 %r1, %xlo, %sn, %r1;
+
+    @!%p_q bra L_ROT_HALF;
+    mad.wide.u32 %tmp64, %tx, 4, %out_p;
+    st.global.f32 [%tmp64], %r0;
+    mad.wide.u32 %tmp64, %tx2, 4, %out_p;
+    st.global.f32 [%tmp64], %r1;
+    bra L_TAIL;
+
+L_ROT_HALF:
+    cvt.rn.f16.f32 %h0, %r0;
+    cvt.rn.f16.f32 %h1, %r1;
+    mad.wide.u32 %tmp64, %tx, 2, %out_p;
+    st.global.u16 [%tmp64], %h0;
+    mad.wide.u32 %tmp64, %tx2, 2, %out_p;
+    st.global.u16 [%tmp64], %h1;
+
+L_TAIL:
+    setp.ge.u32 %p_t0, %tx, %rdim;
+    add.u32 %tx2, %tx, 128;
+    setp.ge.u32 %p_t1, %tx2, %rdim;
+    @!%p_q bra L_TAIL_HALF;
+    mad.wide.u32 %tmp64, %tx, 4, %out_p;
+    @%p_t0 st.global.f32 [%tmp64], %xlo;
+    @!%p_h256 ret;
+    @%p_t1 st.global.f32 [%tmp64 + 512], %xhi;
+    ret;
+
+L_TAIL_HALF:
+    mad.wide.u32 %tmp64, %tx, 2, %out_p;
+    @%p_t0 cvt.rn.f16.f32 %h0, %xlo;
+    @%p_t0 st.global.u16 [%tmp64], %h0;
+    @!%p_h256 ret;
+    @%p_t1 cvt.rn.f16.f32 %h1, %xhi;
+    @%p_t1 st.global.u16 [%tmp64 + 256], %h1;
+    ret;
+
+L_VCOPY:
+    sub.u32 %vh, %cta, %nk;
+    ld.param.u64 %in_p, [p_sv_in];
+    ld.param.u64 %out_p, [p_vcache];
+    mul.lo.u32 %idx, %b, %kvw;
+    mad.lo.u32 %idx, %vh, %hdim, %idx;
+    add.u32 %idx, %idx, %tx;
+    mad.wide.u32 %in_p, %idx, 4, %in_p;
+    add.u32 %off, %spos, %b;
+    mul.lo.u32 %off, %off, %kvw;
+    mad.lo.u32 %off, %vh, %hdim, %off;
+    add.u32 %off, %off, %tx;
+    mad.wide.u32 %out_p, %off, 2, %out_p;
+
+    ld.global.f32 %xlo, [%in_p];
+    cvt.rn.f16.f32 %h0, %xlo;
+    st.global.u16 [%out_p], %h0;
+    @!%p_h256 ret;
+    ld.global.f32 %xhi, [%in_p + 512];
+    cvt.rn.f16.f32 %h1, %xhi;
+    st.global.u16 [%out_p + 256], %h1;
+    ret;
+}

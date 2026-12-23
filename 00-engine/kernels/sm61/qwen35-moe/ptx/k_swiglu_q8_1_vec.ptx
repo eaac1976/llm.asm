@@ -1,0 +1,82 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_swiglu_q8_1_vec: block=256, grid=(K/256, 1, 1), regs<=32, shmem=1024
+// Params: [0x00] xq, [0x08] xds, [0x10] up, [0x18] u32 K, [0x20] gate, [0x28] out
+.visible .entry k_swiglu_q8_1_vec(
+    .param .u64 p_xq,
+    .param .u64 p_xds,
+    .param .u64 p_up,
+    .param .u32 p_K,
+    .param .u64 p_gate,
+    .param .u64 p_out
+)
+{
+    .reg .pred %p0, %p1, %p2;
+    .reg .b32 %tx, %cta, %lane, %idx, %K, %blk, %qi;
+    .reg .b64 %xq, %xds, %up, %gate, %out, %p64;
+    .reg .f32 %uv, %gv, %sig, %v, %am, %sum, %t, %d, %sx8, %rcp;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %cta, %ctaid.x;
+    and.b32 %lane, %tx, 31;
+    mad.lo.u32 %idx, %cta, 256, %tx;
+
+    ld.param.u32 %K, [p_K];
+    setp.ge.u32 %p0, %idx, %K;
+    @%p0 ret;
+
+    ld.param.u64 %xq, [p_xq];
+    ld.param.u64 %xds, [p_xds];
+    ld.param.u64 %up, [p_up];
+    ld.param.u64 %gate, [p_gate];
+    ld.param.u64 %out, [p_out];
+
+    mad.wide.u32 %p64, %idx, 4, %up;
+    ld.global.f32 %uv, [%p64];
+    mad.wide.u32 %p64, %idx, 4, %gate;
+    ld.global.f32 %gv, [%p64];
+
+    mul.f32 %sig, %gv, 0fBFB8AA3B;
+    ex2.approx.ftz.f32 %sig, %sig;
+    add.f32 %sig, %sig, 0f3F800000;
+    rcp.approx.ftz.f32 %sig, %sig;
+    mul.f32 %sig, %gv, %sig;
+    mul.f32 %v, %uv, %sig;
+
+    mad.wide.u32 %p64, %idx, 4, %out;
+    st.global.f32 [%p64], %v;
+
+    abs.f32 %am, %v;
+    mov.f32 %sum, %v;
+    shfl.sync.bfly.b32 %t, %am,  16, 31, 0xffffffff; max.f32 %am,  %am,  %t;
+    shfl.sync.bfly.b32 %t, %sum, 16, 31, 0xffffffff; add.f32 %sum, %sum, %t;
+    shfl.sync.bfly.b32 %t, %am,  8,  31, 0xffffffff; max.f32 %am,  %am,  %t;
+    shfl.sync.bfly.b32 %t, %sum, 8,  31, 0xffffffff; add.f32 %sum, %sum, %t;
+    shfl.sync.bfly.b32 %t, %am,  4,  31, 0xffffffff; max.f32 %am,  %am,  %t;
+    shfl.sync.bfly.b32 %t, %sum, 4,  31, 0xffffffff; add.f32 %sum, %sum, %t;
+    shfl.sync.bfly.b32 %t, %am,  2,  31, 0xffffffff; max.f32 %am,  %am,  %t;
+    shfl.sync.bfly.b32 %t, %sum, 2,  31, 0xffffffff; add.f32 %sum, %sum, %t;
+    shfl.sync.bfly.b32 %t, %am,  1,  31, 0xffffffff; max.f32 %am,  %am,  %t;
+    shfl.sync.bfly.b32 %t, %sum, 1,  31, 0xffffffff; add.f32 %sum, %sum, %t;
+
+    setp.eq.u32 %p1, %lane, 0;
+    mul.f32 %d, %am, 0f3C010204;
+    mul.f32 %sx8, %sum, 0f3E000000;
+    shr.u32 %blk, %idx, 5;
+    mad.wide.u32 %p64, %blk, 8, %xds;
+    @%p1 st.global.v2.f32 [%p64], {%d, %sx8};
+
+    setp.gt.f32 %p2, %am, 0f00000000;
+    rcp.approx.ftz.f32 %rcp, %am;
+    mul.f32 %rcp, %rcp, 0f42FE0000;
+    selp.f32 %rcp, %rcp, 0f00000000, %p2;
+    mul.f32 %t, %v, %rcp;
+    cvt.rni.s32.f32 %qi, %t;
+    min.s32 %qi, %qi, 127;
+    max.s32 %qi, %qi, -127;
+    mad.wide.u32 %p64, %idx, 1, %xq;
+    st.global.s8 [%p64], %qi;
+    ret;
+}
