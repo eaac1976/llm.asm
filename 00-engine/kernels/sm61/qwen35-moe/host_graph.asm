@@ -30,6 +30,7 @@
 %define KQ_MIN_BATCH 16
 %define KQ_FX_BYTES (256 * 128 * 64 * 4) ; stream-K partial tiles (<= 256 CTAs)
 extern pack_prefill_gemm_tab, pack_prefill_gemm_n
+extern k_gemm_dp4a_q4_k_gguf, k_gemm_dp4a_q5_k_gguf, k_gemm_dp4a_q6_k_gguf
 extern k_swiglu_quant_q8_batch
 extern k_mv_q4kg, k_mv_q5kg, k_swiglu_q8_1_vec, k_quant_q8_xs_batch, k_swiglu_quant_q8_xs_batch
 %ifndef GPU_SM_COUNT_LOCAL
@@ -2699,6 +2700,128 @@ ab_pack_gemm:
 ;   RDI = tensor ptr, RSI = x_va, RDX = y_va, ECX = flags (bit0=add_res, bit1=mul_sig),
 ;   R8  = scale_va (for bit1), R9D = prefer_4w (1 = use 4w when K>=1024 & Q8_0)
 ; Uses turbo 128-thread Zero-I2FP kernels for Q8_0, Q4_K, Q6_K, F32; fallback otherwise.
+; sm61_dp4a_gemm: raw-GGUF DP4A prefill GEMM for Q4_K (12), Q5_K (13), Q6_K (14).
+; Uses k_quant_q8_batch + 64x64/128x64 DP4A tiles (0 extra weight VRAM).
+; Returns EAX=1 if emitted, else 0.
+sm61_dp4a_gemm:
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    xor eax,eax
+    cmp qword [batch],16
+    jb .no
+    test r14d,2
+    jnz .no
+    mov eax,[rbx+tensor.n]
+    test eax,63
+    jnz .no_z
+    mov ecx,[rbx+tensor.k]
+    test ecx,255
+    jnz .no_z
+    mov r8d,[rbx+tensor.type]
+    cmp r8d,12
+    je .ok
+    cmp r8d,13
+    je .ok
+    cmp r8d,14
+    je .ok
+.no_z:
+    xor eax,eax
+.no:
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    ret
+.ok:
+    ; Quantize X[B, K] -> imma_q (s8), imma_sc (f32 scales)
+    ARG64_AT 0x00,[imma_q]
+    ARG64_AT 0x08,[imma_sc]
+    mov [args+0x10],r12
+    mov rax,[state_va]
+    sub rax,8
+    mov [args+0x18],rax
+    mov [args+0x20],ecx             ; K
+    mov dword [grid_y],1
+    mov dword [grid_z],1
+    mov esi,[batch]
+    OP_EX k_quant_q8_batch,rsi,256,32,1024
+
+    ; Setup GEMM params (Y, W, X_q8, X_sc, state_va-8, M, K, row_stride, add_res, ldY=0)
+    mov ecx,[rbx+tensor.k]
+    mov [args+0x00],r13             ; Y
+    mov rax,[rbx+tensor.offset]
+    add rax,[weights]
+    mov [args+0x08],rax             ; W
+    ARG64_AT 0x10,[imma_q]
+    ARG64_AT 0x18,[imma_sc]
+    mov rax,[state_va]
+    sub rax,8
+    mov [args+0x20],rax             ; state_va-8 (batch at +16)
+    mov eax,[rbx+tensor.n]
+    mov [args+0x28],eax             ; M
+    mov [args+0x2c],ecx             ; K
+    mov rax,[rbx+tensor.row]
+    mov [args+0x30],eax             ; W_row_stride
+    mov eax,r14d
+    and eax,1
+    mov [args+0x34],eax             ; add_res
+    mov dword [args+0x38],0         ; ldY = 0 -> M
+
+    mov eax,[batch]
+    add eax,63
+    shr eax,6
+    mov esi,eax                     ; grid_x = ceil(B/64)
+    mov dword [grid_z],1
+    mov dword [k_block_x],256
+    mov dword [k_smem_cfg],17
+    mov dword [k_prefetch],4096
+
+    mov r8d,[rbx+tensor.type]
+    cmp r8d,12
+    je .q4k
+    cmp r8d,13
+    je .q5k
+    ; Q6_K raw-GGUF 64x64 DP4A GEMM
+    mov eax,[rbx+tensor.n]
+    shr eax,6
+    mov [grid_y],eax
+    mov dword [k_regs],80
+    mov dword [k_shmem],10240
+    mov edi,k_gemm_dp4a_q6_k_gguf
+    call launch_ex
+    jmp .ret1
+.q5k:
+    mov eax,[rbx+tensor.n]
+    shr eax,6
+    mov [grid_y],eax
+    mov dword [k_regs],96
+    mov dword [k_shmem],10240
+    mov edi,k_gemm_dp4a_q5_k_gguf
+    call launch_ex
+    jmp .ret1
+.q4k:
+    mov eax,[rbx+tensor.n]
+    shr eax,6
+    mov [grid_y],eax
+    mov dword [k_regs],80
+    mov dword [k_shmem],10240
+    mov edi,k_gemm_dp4a_q4_k_gguf
+    call launch_ex
+.ret1:
+    mov eax,[batch]
+    mov [grid_y],eax
+    mov eax,1
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    ret
+
 emit_fast_gemv:
     push rbx
     push r12
@@ -3195,7 +3318,11 @@ emit_fast_gemv:
 %endif
     jmp .done
 
+; Move sm61_dp4a_gemm out of emit_fast_gemv local label scope
 .try_q4k:
+    call sm61_dp4a_gemm
+    test eax,eax
+    jnz .done
 %ifndef SASS_SM120
     call kq_pack_gemm               ; the pack's batched GEMM on the GGUF blocks
     test eax,eax
@@ -3285,6 +3412,9 @@ emit_fast_gemv:
     jmp .done
 
 .try_q5k:
+    call sm61_dp4a_gemm
+    test eax,eax
+    jnz .done
 %ifndef SASS_SM120
     call kq_pack_gemm               ; the pack's batched GEMM on the GGUF blocks
     test eax,eax
@@ -3376,6 +3506,7 @@ emit_fast_gemv:
     cmp byte [mtp_verify_snap],0    ; same kernel as single-token decode
     jne .q5_1w
 %endif
+    jmp .q5_1w                      ; SM61: no b2/b4 kernels yet; use 1w (ctaid.y = batch)
     mov edi,k_gemv_q5k_b4
     cmp qword [batch],4
     je .q5_bn_go
@@ -3393,6 +3524,9 @@ emit_fast_gemv:
     jmp .done
 
 .try_q6k:
+    call sm61_dp4a_gemm
+    test eax,eax
+    jnz .done
 %ifndef SASS_SM120
     call kq_pack_gemm
     test eax,eax
@@ -3503,6 +3637,7 @@ emit_fast_gemv:
     cmp byte [mtp_verify_snap],0    ; same kernel as single-token decode
     jne .q6_1w
 %endif
+    jmp .q6_1w                      ; SM61: no b2/b4 kernels yet; use 1w (ctaid.y = batch)
     mov edi,k_gemv_q6k_b4
     cmp qword [batch],4
     je .q6_bn_go
@@ -4546,7 +4681,7 @@ emit_one_layer:
 %else
     mov rsi,[valuewidth]
     shr rsi,5
-    OP_EX k_delta128_prefill,rsi,128,128,1024
+    OP_EX k_delta128_prefill,rsi,128,96,1024
 %endif
     jmp .dn_after_delta
 
@@ -4941,6 +5076,7 @@ emit_one_layer:
     mov rsi,[nhead]
     cmp byte [kv_half],0
     je .fa_simt
+    jmp .fa_simt
     mov eax,[position]
     or eax,[batch]
     test eax,15

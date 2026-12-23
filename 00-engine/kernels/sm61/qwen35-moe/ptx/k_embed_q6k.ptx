@@ -14,21 +14,26 @@
 )
 {
     .reg .pred %p0, %p_loop;
-    .reg .b32 %tx, %id, %K, %rstr, %nblk, %b, %n, %is, %ql0, %ql1, %qh0, %q, %sc, %du;
+    .reg .b32 %tx, %tok, %id, %K, %rstr, %nblk, %b, %n, %is, %ql0, %ql1, %qh0, %q, %sc, %du;
     .reg .b32 %off_q, %elem, %sh;
     .reg .b64 %w, %y, %idp, %row, %bp, %yp, %tmp64;
     .reg .f32 %d, %scf, %qf, %val;
     .reg .b16 %dh;
 
     mov.u32 %tx, %tid.x;
+    mov.u32 %tok, %ctaid.y;
     ld.param.u64 %w, [p_w];
     ld.param.u64 %y, [p_y];
     ld.param.u64 %idp, [p_id];
     ld.param.u32 %K, [p_K];
     ld.param.u32 %rstr, [p_rstr];
 
+    mad.wide.u32 %idp, %tok, 4, %idp;
     ld.global.u32 %id, [%idp];
     mad.wide.u32 %row, %id, %rstr, %w;
+    mul.wide.u32 %tmp64, %tok, %K;
+    shl.b64 %tmp64, %tmp64, 2;
+    add.u64 %y, %y, %tmp64;
     shr.u32 %nblk, %K, 8;
     shr.u32 %is, %tx, 4;
 

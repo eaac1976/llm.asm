@@ -39,7 +39,9 @@ k_attn_gate_256_half equ k_attn_gate_256_half_sm61
 SM61_STUB k_attn_gate_256_half_q8_1
 SM61_STUB k_attn_gate_256_half_q8_1_qk
 SM61_STUB k_attn_gate_256_prefill
-SM61_STUB k_attn_gate_256_prefill_half
+%include "ptx/k_attn_gate_256_prefill_half.inc"
+global k_attn_gate_256_prefill_half
+k_attn_gate_256_prefill_half equ k_attn_gate_256_prefill_half_sm61
 SM61_STUB k_attn_gate_256_stripes
 SM61_STUB k_attn_merge_stripes
 SM61_STUB k_attn_merge_stripes_q8_1
@@ -56,13 +58,17 @@ SM61_STUB k_delta128_dec
 %include "ptx/k_delta128_fast.inc"
 global k_delta128_fast
 k_delta128_fast equ k_delta128_fast_sm61
-SM61_STUB k_delta128_prefill
+%include "ptx/k_delta128_prefill.inc"
+global k_delta128_prefill
+k_delta128_prefill equ k_delta128_prefill_sm61
 SM61_STUB k_delta128_prefill_c2
 SM61_STUB k_delta128_prefill_c4
 SM61_STUB k_delta_chunk_prep
 SM61_STUB k_delta_chunk_state
 SM61_STUB k_delta_gates_log_precompute
-SM61_STUB k_delta_gates_precompute
+%include "ptx/k_delta_gates_precompute.inc"
+global k_delta_gates_precompute
+k_delta_gates_precompute equ k_delta_gates_precompute_sm61
 SM61_STUB k_embed_q8_fast
 SM61_STUB k_f32_to_bf16
 SM61_STUB k_f32_to_f16
@@ -202,7 +208,9 @@ k_qk_norm_rope_kv_half equ k_qk_norm_rope_kv_half_sm61
 %include "ptx/k_quant_q8_1_vec.inc"
 global k_quant_q8_1_vec
 k_quant_q8_1_vec equ k_quant_q8_1_vec_sm61
-SM61_STUB k_quant_q8_batch
+%include "../dense/quant_q8_batch_sm61.inc"
+global k_quant_q8_batch
+k_quant_q8_batch equ k_quant_q8_batch_sm61
 SM61_STUB k_quant_q8_xs_batch
 %include "ptx/k_rmsnorm_256.inc"
 global k_rmsnorm_256
@@ -231,7 +239,9 @@ SM61_STUB k_shared_gu_q8_dp4a
 %include "ptx/k_swiglu.inc"
 global k_swiglu
 k_swiglu equ k_swiglu_sm61
-SM61_STUB k_swiglu_batch_f32
+%include "ptx/k_swiglu_batch_f32.inc"
+global k_swiglu_batch_f32
+k_swiglu_batch_f32 equ k_swiglu_batch_f32_sm61
 %include "ptx/k_swiglu_q8_1_vec.inc"
 global k_swiglu_q8_1_vec
 k_swiglu_q8_1_vec equ k_swiglu_q8_1_vec_sm61
@@ -277,6 +287,16 @@ SM61_STUB k_moe_expert_down_accum_q5k
 SM61_STUB k_moe_expert_down_accum_q6k
 SM61_STUB k_moe_expert_down_accum_iq4xs
 SM61_STUB k_moe_expert_down_accum_bf16
+
+%include "ptx/k_gemm_dp4a_q4_k_gguf.inc"
+global k_gemm_dp4a_q4_k_gguf
+k_gemm_dp4a_q4_k_gguf equ k_gemm_dp4a_q4_k_gguf_sm61
+%include "ptx/k_gemm_dp4a_q5_k_gguf.inc"
+global k_gemm_dp4a_q5_k_gguf
+k_gemm_dp4a_q5_k_gguf equ k_gemm_dp4a_q5_k_gguf_sm61
+%include "ptx/k_gemm_dp4a_q6_k_gguf.inc"
+global k_gemm_dp4a_q6_k_gguf
+k_gemm_dp4a_q6_k_gguf equ k_gemm_dp4a_q6_k_gguf_sm61
 
 align 256
 sass_end:

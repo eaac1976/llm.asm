@@ -1,0 +1,90 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_delta_gates_precompute: block=128, grid=(ceil(T*Hv/128), 1, 1), regs<=32, shmem=1024
+// Exact Kahan softplus -> sa[idx] = g, sb[idx] = beta_sig
+// If ab_va != 0, reads interleaved [T, 2*Hv] alpha | beta from ab_va.
+.visible .entry k_delta_gates_precompute(
+    .param .u64 p_sa,
+    .param .u64 p_sb,
+    .param .u64 p_ac,
+    .param .u64 p_dt,
+    .param .u32 p_total,
+    .param .u32 p_hvmask,
+    .param .u64 p_ab
+)
+{
+    .reg .pred %p0, %p_ab;
+    .reg .b32 %tx, %bx, %idx, %total, %hvm, %hv, %h, %t_hv, %ab_idx;
+    .reg .b64 %sa, %sb, %ac, %dt, %ab, %pa, %pb;
+    .reg .f32 %al, %be, %Av, %dtb, %u, %op1, %lo, %rcp, %lg, %sp, %tmp, %g, %bsig;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %bx, %ctaid.x;
+    mad.lo.u32 %idx, %bx, 128, %tx;
+    ld.param.u32 %total, [p_total];
+    setp.ge.u32 %p0, %idx, %total;
+    @%p0 ret;
+
+    ld.param.u64 %sa, [p_sa];
+    ld.param.u64 %sb, [p_sb];
+    ld.param.u64 %ac, [p_ac];
+    ld.param.u64 %dt, [p_dt];
+    ld.param.u32 %hvm, [p_hvmask];
+    ld.param.u64 %ab, [p_ab];
+
+    and.b32 %h, %idx, %hvm;
+    mad.wide.u32 %sa, %idx, 4, %sa;
+    mad.wide.u32 %sb, %idx, 4, %sb;
+    mad.wide.u32 %ac, %h, 4, %ac;
+    mad.wide.u32 %dt, %h, 4, %dt;
+
+    setp.ne.u64 %p_ab, %ab, 0;
+    @%p_ab bra L_INTERLEAVED;
+    ld.global.f32 %al, [%sa];
+    ld.global.f32 %be, [%sb];
+    bra L_COMPUTE;
+
+L_INTERLEAVED:
+    not.b32 %t_hv, %hvm;
+    and.b32 %t_hv, %idx, %t_hv;     // t * Hv
+    add.u32 %ab_idx, %t_hv, %idx;   // t * 2*Hv + h
+    add.u32 %hv, %hvm, 1;
+    mad.wide.u32 %pa, %ab_idx, 4, %ab;
+    mad.wide.u32 %pb, %hv, 4, %pa;
+    ld.global.f32 %al, [%pa];
+    ld.global.f32 %be, [%pb];
+
+L_COMPUTE:
+    ld.global.f32 %Av, [%ac];
+    ld.global.f32 %dtb, [%dt];
+
+    // Exact Kahan softplus(al + dtb)
+    add.f32 %al, %al, %dtb;
+    abs.f32 %u, %al;
+    mul.f32 %u, %u, 0fBFB8AA3B;
+    ex2.approx.ftz.f32 %u, %u;
+    add.f32 %op1, %u, 0f3F800000;
+    add.f32 %lo, %op1, 0fBF800000;
+    sub.f32 %lo, %u, %lo;
+    rcp.approx.ftz.f32 %rcp, %op1;
+    mul.f32 %lo, %lo, %rcp;
+    lg2.approx.ftz.f32 %lg, %op1;
+    mul.rn.f32 %sp, %lg, 0f3F317218;  // ln(2) via FMUL32I (no FMA->c[0x2])
+    add.rn.f32 %sp, %sp, %lo;
+    max.f32 %tmp, %al, 0f00000000;
+    add.f32 %sp, %tmp, %sp;
+    mul.f32 %g, %sp, %Av;
+    mul.f32 %g, %g, 0f3FB8AA3B;
+    ex2.approx.ftz.f32 %g, %g;
+
+    mul.f32 %bsig, %be, 0fBFB8AA3B;
+    ex2.approx.ftz.f32 %bsig, %bsig;
+    add.f32 %bsig, %bsig, 0f3F800000;
+    rcp.approx.ftz.f32 %bsig, %bsig;
+
+    st.global.f32 [%sa], %g;
+    st.global.f32 [%sb], %bsig;
+    ret;
+}

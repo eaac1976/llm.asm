@@ -1,0 +1,49 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_swiglu_batch_f32: block=256, grid=((H+1023)/1024, B, 1), regs<=32, shmem=1024
+// Params: [0x00] out_va, [0x08] gate_va, [0x10] up_va, [0x18] u32 H
+.visible .entry k_swiglu_batch_f32(
+    .param .u64 p_out,
+    .param .u64 p_gate,
+    .param .u64 p_up,
+    .param .u32 p_H
+)
+{
+    .reg .pred %p0;
+    .reg .b32 %tx, %bx, %by, %H, %col, %idx;
+    .reg .b64 %out, %gate, %up, %off;
+    .reg .f32 %g0, %g1, %g2, %g3, %u0, %u1, %u2, %u3, %s0, %s1, %s2, %s3;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %bx, %ctaid.x;
+    mov.u32 %by, %ctaid.y;
+    ld.param.u32 %H, [p_H];
+
+    mad.lo.u32 %col, %bx, 256, %tx;
+    shl.b32 %col, %col, 2;
+    setp.ge.u32 %p0, %col, %H;
+    @%p0 ret;
+
+    ld.param.u64 %out, [p_out];
+    ld.param.u64 %gate, [p_gate];
+    ld.param.u64 %up, [p_up];
+
+    mad.lo.u32 %idx, %by, %H, %col;
+    mul.wide.u32 %off, %idx, 4;
+    add.u64 %out, %out, %off;
+    add.u64 %gate, %gate, %off;
+    add.u64 %up, %up, %off;
+
+    ld.global.v4.f32 {%g0, %g1, %g2, %g3}, [%gate];
+    ld.global.v4.f32 {%u0, %u1, %u2, %u3}, [%up];
+
+    mul.f32 %s0, %g0, 0fBFB8AA3B; ex2.approx.ftz.f32 %s0, %s0; add.f32 %s0, %s0, 0f3F800000; rcp.approx.ftz.f32 %s0, %s0; mul.f32 %s0, %g0, %s0; mul.f32 %u0, %u0, %s0;
+    mul.f32 %s1, %g1, 0fBFB8AA3B; ex2.approx.ftz.f32 %s1, %s1; add.f32 %s1, %s1, 0f3F800000; rcp.approx.ftz.f32 %s1, %s1; mul.f32 %s1, %g1, %s1; mul.f32 %u1, %u1, %s1;
+    mul.f32 %s2, %g2, 0fBFB8AA3B; ex2.approx.ftz.f32 %s2, %s2; add.f32 %s2, %s2, 0f3F800000; rcp.approx.ftz.f32 %s2, %s2; mul.f32 %s2, %g2, %s2; mul.f32 %u2, %u2, %s2;
+    mul.f32 %s3, %g3, 0fBFB8AA3B; ex2.approx.ftz.f32 %s3, %s3; add.f32 %s3, %s3, 0f3F800000; rcp.approx.ftz.f32 %s3, %s3; mul.f32 %s3, %g3, %s3; mul.f32 %u3, %u3, %s3;
+
+    st.global.v4.f32 [%out], {%u0, %u1, %u2, %u3};
+    ret;
+}
