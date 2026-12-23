@@ -593,6 +593,27 @@ hex_digits: db '0123456789ABCDEF'
     db 0
 %endmacro
 registers:
+%ifdef PROBE_GP10X
+; Pascal GP10x (e.g. GP107 / Quadro P2000) read-only BAR0 registers.
+; NV_PMC_BOOT_0, NV_PMC_BOOT_42, NV_PMC_ENABLE.
+register 0x000000,RAW,'PMC_BOOT_0'
+register 0x000a00,BOOT42,'PMC_BOOT_42'
+register 0x000200,RAW,'PMC_ENABLE'
+; NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE (mag=((v>>4)&0x3ff), scale=(v&0xf), MiB=mag<<scale).
+register 0x100ce0,RAW,'MMU_LOCAL_MEM_RNG'
+; VPR scrub / protected range status (nouveau gp102_fb_vpr_scrub_required).
+register 0x100cd0,RAW,'MMU_VPR_SCRUB'
+; Falcon cores: SEC2 (0x084000), PMU (0x10a000), FECS (0x409000), GPCCS (0x41a000).
+register 0x084100,RAW,'SEC2_CPUCTL'
+register 0x084108,RAW,'SEC2_HWCFG'
+register 0x0840f4,HWCFG2,'SEC2_HWCFG2'
+register 0x10a100,RAW,'PMU_CPUCTL'
+register 0x10a108,RAW,'PMU_HWCFG'
+register 0x409100,RAW,'FECS_CPUCTL'
+register 0x409108,RAW,'FECS_HWCFG'
+register 0x41a100,RAW,'GPCCS_CPUCTL'
+register 0x41a108,RAW,'GPCCS_HWCFG'
+%else
 ; NV_PMC_BOOT_0. OGKM 620.73.04 src/common/inc/swref/published/nv_ref.h:108.
 register 0x000000,RAW,'PMC_BOOT_0'
 ; NV_PMC_BOOT_42: ARCHITECTURE 29:24, IMPLEMENTATION 23:20 (nv_ref.h:152-156).
@@ -626,6 +647,7 @@ register 0x8f2c00,RAW,'FSP_QUEUE_HEAD0'
 register 0x8f2c04,RAW,'FSP_QUEUE_TAIL0'
 register 0x8f2c80,RAW,'FSP_MSGQ_HEAD0'
 register 0x8f2c84,RAW,'FSP_MSGQ_TAIL0'
+%endif
 registers_end:
 
 k_banner: db 'nvprobe: read-only NVIDIA GPU probe in UEFI boot services',10
