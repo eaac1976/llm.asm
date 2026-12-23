@@ -1,0 +1,212 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_vit_gemm_f16w: Y[M,N] = X[M,K] @ W[N,K]^T + bias[N]
+// mode: 0 = write, 1 = add residual (Y += val), 2 = GELU(tanh)
+// Tile 64x64x16, block=256 (16x16 threads, 4x4 outputs/thread), shmem=8192
+.visible .entry k_vit_gemm_f16w(
+    .param .u64 p_x,
+    .param .u64 p_w,
+    .param .u64 p_bias,
+    .param .u64 p_y,
+    .param .u32 p_M,
+    .param .u32 p_N,
+    .param .u32 p_K,
+    .param .u32 p_mode
+)
+.maxnreg 80
+{
+    .shared .align 16 .f32 sX[1024]; // [16][64]
+    .shared .align 16 .f32 sW[1024]; // [16][64]
+    .reg .pred %p0, %p_m, %p_n, %p_k, %p_b, %p_add, %p_gelu;
+    .reg .b16 %h0, %h1, %h2, %h3;
+    .reg .b32 %_saddr, %tx, %ty, %td, %m0, %n0, %M, %N, %K, %mode;
+    .reg .b32 %lr, %lc, %k0, %kk, %gr, %gc, %sr, %sc, %soff, %mi, %ni;
+    .reg .b64 %x, %w, %bias, %y, %ptr, %yptr, %bptr;
+    .reg .f32 %a0, %a1, %a2, %a3, %b0, %b1, %b2, %b3;
+    .reg .f32 %c00, %c01, %c02, %c03, %c10, %c11, %c12, %c13;
+    .reg .f32 %c20, %c21, %c22, %c23, %c30, %c31, %c32, %c33;
+    .reg .f32 %bv0, %bv1, %bv2, %bv3, %val, %v2, %v3, %arg, %t0, %t1, %c_k, %c_a;
+
+    mov.u32 %td, %tid.x;
+    and.b32 %tx, %td, 15;
+    shr.u32 %ty, %td, 4;
+    mov.u32 %n0, %ctaid.x; shl.b32 %n0, %n0, 6;
+    mov.u32 %m0, %ctaid.y; shl.b32 %m0, %m0, 6;
+
+    ld.param.u64 %x, [p_x];
+    ld.param.u64 %w, [p_w];
+    ld.param.u64 %bias, [p_bias];
+    ld.param.u64 %y, [p_y];
+    ld.param.u32 %M, [p_M];
+    ld.param.u32 %N, [p_N];
+    ld.param.u32 %K, [p_K];
+    ld.param.u32 %mode, [p_mode];
+
+    mov.f32 %c00, 0f00000000; mov.f32 %c01, 0f00000000; mov.f32 %c02, 0f00000000; mov.f32 %c03, 0f00000000;
+    mov.f32 %c10, 0f00000000; mov.f32 %c11, 0f00000000; mov.f32 %c12, 0f00000000; mov.f32 %c13, 0f00000000;
+    mov.f32 %c20, 0f00000000; mov.f32 %c21, 0f00000000; mov.f32 %c22, 0f00000000; mov.f32 %c23, 0f00000000;
+    mov.f32 %c30, 0f00000000; mov.f32 %c31, 0f00000000; mov.f32 %c32, 0f00000000; mov.f32 %c33, 0f00000000;
+
+    // Loader mapping: 256 threads load 64x16 tile (4 contiguous K per thread)
+    shr.u32 %lr, %td, 2;          // 0..63
+    and.b32 %lc, %td, 3; shl.b32 %lc, %lc, 2; // 0,4,8,12
+
+    mov.u32 %k0, 0;
+L_KT:
+    // Load X tile -> sX[k][r]
+    add.u32 %gr, %m0, %lr;
+    add.u32 %gc, %k0, %lc;
+    setp.lt.u32 %p_m, %gr, %M;
+    setp.lt.u32 %p_k, %gc, %K;
+    and.pred %p0, %p_m, %p_k;
+    mov.f32 %a0, 0f00000000; mov.f32 %a1, 0f00000000; mov.f32 %a2, 0f00000000; mov.f32 %a3, 0f00000000;
+    @%p0 mul.lo.u32 %soff, %gr, %K;
+    @%p0 add.u32 %soff, %soff, %gc;
+    @%p0 mad.wide.u32 %ptr, %soff, 4, %x;
+    @%p0 ld.global.f32 %a0, [%ptr + 0];
+    add.u32 %soff, %gc, 1; setp.lt.u32 %p0, %soff, %K; and.pred %p0, %p0, %p_m;
+    @%p0 ld.global.f32 %a1, [%ptr + 4];
+    add.u32 %soff, %gc, 2; setp.lt.u32 %p0, %soff, %K; and.pred %p0, %p0, %p_m;
+    @%p0 ld.global.f32 %a2, [%ptr + 8];
+    add.u32 %soff, %gc, 3; setp.lt.u32 %p0, %soff, %K; and.pred %p0, %p0, %p_m;
+    @%p0 ld.global.f32 %a3, [%ptr + 12];
+
+    shl.b32 %soff, %lc, 6; add.u32 %soff, %soff, %lr; shl.b32 %soff, %soff, 2;
+    mov.u32 %_saddr, sX; add.u32 %_saddr, %_saddr, %soff;
+    st.shared.f32 [%_saddr + 0],   %a0;
+    st.shared.f32 [%_saddr + 256], %a1;
+    st.shared.f32 [%_saddr + 512], %a2;
+    st.shared.f32 [%_saddr + 768], %a3;
+
+    // Load W tile (F16) -> sW[k][n]
+    add.u32 %gr, %n0, %lr;
+    setp.lt.u32 %p_n, %gr, %N;
+    and.pred %p0, %p_n, %p_k;
+    mov.f32 %b0, 0f00000000; mov.f32 %b1, 0f00000000; mov.f32 %b2, 0f00000000; mov.f32 %b3, 0f00000000;
+    @%p0 mul.lo.u32 %soff, %gr, %K;
+    @%p0 add.u32 %soff, %soff, %gc;
+    @%p0 mad.wide.u32 %ptr, %soff, 2, %w;
+    @%p0 ld.global.u16 %h0, [%ptr + 0];
+    @%p0 cvt.f32.f16 %b0, %h0;
+    add.u32 %soff, %gc, 1; setp.lt.u32 %p0, %soff, %K; and.pred %p0, %p0, %p_n;
+    @%p0 ld.global.u16 %h1, [%ptr + 2];
+    @%p0 cvt.f32.f16 %b1, %h1;
+    add.u32 %soff, %gc, 2; setp.lt.u32 %p0, %soff, %K; and.pred %p0, %p0, %p_n;
+    @%p0 ld.global.u16 %h2, [%ptr + 4];
+    @%p0 cvt.f32.f16 %b2, %h2;
+    add.u32 %soff, %gc, 3; setp.lt.u32 %p0, %soff, %K; and.pred %p0, %p0, %p_n;
+    @%p0 ld.global.u16 %h3, [%ptr + 6];
+    @%p0 cvt.f32.f16 %b3, %h3;
+
+    shl.b32 %soff, %lc, 6; add.u32 %soff, %soff, %lr; shl.b32 %soff, %soff, 2;
+    mov.u32 %_saddr, sW; add.u32 %_saddr, %_saddr, %soff;
+    st.shared.f32 [%_saddr + 0],   %b0;
+    st.shared.f32 [%_saddr + 256], %b1;
+    st.shared.f32 [%_saddr + 512], %b2;
+    st.shared.f32 [%_saddr + 768], %b3;
+
+    bar.sync 0;
+
+    shl.b32 %sr, %ty, 2; // row offset in tile (0,4..60)
+    shl.b32 %sc, %tx, 2; // col offset in tile (0,4..60)
+    mov.u32 %kk, 0;
+L_KK:
+    shl.b32 %soff, %kk, 6;
+    add.u32 %gr, %soff, %sr; shl.b32 %gr, %gr, 2;
+    mov.u32 %_saddr, sX; add.u32 %_saddr, %_saddr, %gr;
+    ld.shared.v4.f32 {%a0, %a1, %a2, %a3}, [%_saddr];
+    add.u32 %gc, %soff, %sc; shl.b32 %gc, %gc, 2;
+    mov.u32 %_saddr, sW; add.u32 %_saddr, %_saddr, %gc;
+    ld.shared.v4.f32 {%b0, %b1, %b2, %b3}, [%_saddr];
+
+    fma.rn.f32 %c00, %a0, %b0, %c00; fma.rn.f32 %c01, %a0, %b1, %c01; fma.rn.f32 %c02, %a0, %b2, %c02; fma.rn.f32 %c03, %a0, %b3, %c03;
+    fma.rn.f32 %c10, %a1, %b0, %c10; fma.rn.f32 %c11, %a1, %b1, %c11; fma.rn.f32 %c12, %a1, %b2, %c12; fma.rn.f32 %c13, %a1, %b3, %c13;
+    fma.rn.f32 %c20, %a2, %b0, %c20; fma.rn.f32 %c21, %a2, %b1, %c21; fma.rn.f32 %c22, %a2, %b2, %c22; fma.rn.f32 %c23, %a2, %b3, %c23;
+    fma.rn.f32 %c30, %a3, %b0, %c30; fma.rn.f32 %c31, %a3, %b1, %c31; fma.rn.f32 %c32, %a3, %b2, %c32; fma.rn.f32 %c33, %a3, %b3, %c33;
+
+    add.u32 %kk, %kk, 1;
+    setp.lt.u32 %p0, %kk, 16;
+    @%p0 bra L_KK;
+
+    bar.sync 0;
+    add.u32 %k0, %k0, 16;
+    setp.lt.u32 %p0, %k0, %K;
+    @%p0 bra L_KT;
+
+    // Epilogue: load 4 bias values
+    setp.ne.u64 %p_b, %bias, 0;
+    shl.b32 %sc, %tx, 2; add.u32 %sc, %n0, %sc;
+    mov.f32 %bv0, 0f00000000; mov.f32 %bv1, 0f00000000; mov.f32 %bv2, 0f00000000; mov.f32 %bv3, 0f00000000;
+    @%p_b mad.wide.u32 %bptr, %sc, 4, %bias;
+    setp.lt.u32 %p0, %sc, %N; and.pred %p0, %p0, %p_b; @%p0 ld.global.f32 %bv0, [%bptr + 0];
+    add.u32 %ni, %sc, 1; setp.lt.u32 %p0, %ni, %N; and.pred %p0, %p0, %p_b; @%p0 ld.global.f32 %bv1, [%bptr + 4];
+    add.u32 %ni, %sc, 2; setp.lt.u32 %p0, %ni, %N; and.pred %p0, %p0, %p_b; @%p0 ld.global.f32 %bv2, [%bptr + 8];
+    add.u32 %ni, %sc, 3; setp.lt.u32 %p0, %ni, %N; and.pred %p0, %p0, %p_b; @%p0 ld.global.f32 %bv3, [%bptr + 12];
+
+    setp.eq.u32 %p_add, %mode, 1;
+    setp.eq.u32 %p_gelu, %mode, 2;
+    mov.f32 %c_k, 0f3D372713; // 0.044715
+    mov.f32 %c_a, 0fC013577F; // -2.3022078 = -2*log2(e)*sqrt(2/pi)
+
+    shl.b32 %sr, %ty, 2; add.u32 %sr, %m0, %sr;
+
+    // Emit macro-like helper sequence for each of the 4 rows x 4 cols
+    .reg .f32 %rc0, %rc1, %rc2, %rc3;
+    mov.u32 %mi, 0;
+L_OUT_ROW:
+    add.u32 %gr, %sr, %mi;
+    setp.ge.u32 %p_m, %gr, %M;
+    @%p_m ret;
+
+    setp.eq.u32 %p0, %mi, 0; @%p0 mov.f32 %rc0, %c00; @%p0 mov.f32 %rc1, %c01; @%p0 mov.f32 %rc2, %c02; @%p0 mov.f32 %rc3, %c03;
+    setp.eq.u32 %p0, %mi, 1; @%p0 mov.f32 %rc0, %c10; @%p0 mov.f32 %rc1, %c11; @%p0 mov.f32 %rc2, %c12; @%p0 mov.f32 %rc3, %c13;
+    setp.eq.u32 %p0, %mi, 2; @%p0 mov.f32 %rc0, %c20; @%p0 mov.f32 %rc1, %c21; @%p0 mov.f32 %rc2, %c22; @%p0 mov.f32 %rc3, %c23;
+    setp.eq.u32 %p0, %mi, 3; @%p0 mov.f32 %rc0, %c30; @%p0 mov.f32 %rc1, %c31; @%p0 mov.f32 %rc2, %c32; @%p0 mov.f32 %rc3, %c33;
+
+    mul.lo.u32 %soff, %gr, %N; add.u32 %soff, %soff, %sc;
+    mad.wide.u32 %yptr, %soff, 4, %y;
+
+    mov.u32 %ni, 0;
+L_OUT_COL:
+    add.u32 %gc, %sc, %ni;
+    setp.ge.u32 %p_n, %gc, %N;
+    @%p_n bra L_NEXT_ROW;
+    setp.eq.u32 %p0, %ni, 0; @%p0 add.rn.f32 %val, %rc0, %bv0;
+    setp.eq.u32 %p0, %ni, 1; @%p0 add.rn.f32 %val, %rc1, %bv1;
+    setp.eq.u32 %p0, %ni, 2; @%p0 add.rn.f32 %val, %rc2, %bv2;
+    setp.eq.u32 %p0, %ni, 3; @%p0 add.rn.f32 %val, %rc3, %bv3;
+
+    @%p_add ld.global.f32 %t0, [%yptr];
+    @%p_add add.rn.f32 %val, %val, %t0;
+
+    @%p_gelu bra L_DO_GELU;
+L_STORE:
+    st.global.f32 [%yptr], %val;
+    add.u64 %yptr, %yptr, 4;
+    add.u32 %ni, %ni, 1;
+    setp.lt.u32 %p0, %ni, 4;
+    @%p0 bra L_OUT_COL;
+    bra L_NEXT_ROW;
+
+L_DO_GELU:
+    mul.rn.f32 %v2, %val, %val;
+    mul.rn.f32 %v3, %v2, %val;
+    mul.rn.f32 %t0, %v3, %c_k;
+    add.rn.f32 %t0, %val, %t0;
+    mul.rn.f32 %arg, %t0, %c_a;
+    max.f32 %arg, %arg, 0fC2A00000; // -80.0
+    min.f32 %arg, %arg, 0f42A00000; // +80.0
+    ex2.approx.ftz.f32 %t1, %arg;
+    add.rn.f32 %t1, %t1, 0f3F800000; // +1.0
+    rcp.approx.ftz.f32 %t1, %t1;
+    mul.rn.f32 %val, %val, %t1;
+    bra L_STORE;
+
+L_NEXT_ROW:
+    add.u32 %mi, %mi, 1;
+    setp.lt.u32 %p0, %mi, 4;
+    @%p0 bra L_OUT_ROW;
+    ret;
+}

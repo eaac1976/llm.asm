@@ -1,0 +1,33 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_vit_copy: dst[i] = src[i] for i in 0..N-1
+// block=256, grid=(ceil(N/256), 1, 1), regs<=16, shmem=0
+.visible .entry k_vit_copy(
+    .param .u64 p_src,
+    .param .u64 p_dst,
+    .param .u32 p_N
+)
+{
+    .reg .pred %p0;
+    .reg .b32 %i, %tx, %N;
+    .reg .b64 %src, %dst, %off;
+    .reg .f32 %v;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %i, %ctaid.x;
+    mad.lo.u32 %i, %i, 256, %tx;
+    ld.param.u32 %N, [p_N];
+    setp.ge.u32 %p0, %i, %N;
+    @%p0 ret;
+
+    ld.param.u64 %src, [p_src];
+    ld.param.u64 %dst, [p_dst];
+    mul.wide.u32 %off, %i, 4;
+    add.u64 %src, %src, %off;
+    add.u64 %dst, %dst, %off;
+    ld.global.f32 %v, [%src];
+    st.global.f32 [%dst], %v;
+    ret;
+}

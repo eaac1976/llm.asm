@@ -3874,6 +3874,8 @@ precompute_rope_cache:
     ret
 
 compute_rope_angles:
+    cmp byte [vis_mrope_mode],0
+    jne vis_compute_rope_angles
     push rbx
     mov rax,[position]
     mov rcx,[batch]
@@ -4143,7 +4145,13 @@ emit_forward_layers:
 %ifdef SASS_SM120
     mov byte [d2_shared_gu_done],0
 %endif
+    cmp byte [vis_inject_now],0
+    jne .vis_emb
     call emit_embed
+    jmp .emb_done
+.vis_emb:
+    call vis_emit_inject_embed
+.emb_done:
     cmp byte [is_qwen4],0
     je .emb_q35
     ARG64_AT 0x00,[sx]

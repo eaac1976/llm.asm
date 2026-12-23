@@ -121,6 +121,11 @@ run_turn:
     cmp dword [temperature],0
     jne run_sampled_turn
 %macro RUN_TURN 1
+    cmp byte [vis_ready],0
+    je %%text_turn
+    call vis_prefill_turn
+    jmp %%after_prefill
+%%text_turn:
     call build_turn
     mov rax,[max_seq]
     sub rax,[position]
@@ -138,6 +143,7 @@ run_turn:
     lea rsi,[text_ids]
     mov rdx,[processed]
     call prefill_ids
+%%after_prefill:
     mov rax,[gen_count]
     mov [remaining],rax
     test rax,rax

@@ -7,7 +7,7 @@ extern gpu_init,gpu_alloc,gpu_fill_qmd_base,gpu_submit_compute,gpu_wait_u64,gpu_
 %ifdef SASS_SM120
 extern gpu_qmd_to_v5
 %endif
-extern sys_openat_ro,sys_close,sys_fstat,sys_mmap_file,sys_write_all
+extern sys_openat_ro,sys_close,sys_fstat,sys_mmap_file,sys_mmap_anon,sys_write_all
 extern write_f64_2dp,parse_f32,exp_f64
 extern sys_write_str,sys_print_u64,str_eq,str_len,parse_u64,sys_clock_ns
 extern sass_begin,sass_end
@@ -46,6 +46,7 @@ extern k_delta_gates_precompute,k_delta128_prefill,k_attn_gate_256_prefill
 extern k_hc_broadcast,k_hc_norm4,k_hc_down_silu,k_hc_gate_mean,k_hc_write
 extern k_ple_gate_bcast,k_ple_conv_add,k_moe_gate_up_swiglu_iq4xs,k_moe_gate_up_swiglu_iq4xs_pairs,k_mtp_eh_combine,k_rmsnorm_sigmoid_heads
 extern k_gemv_q5k_1w,k_mtp_pack_eh,k_vram_copy_128
+extern k_vit_ln_bias,k_vit_add_pos,k_vit_copy,k_vit_rope_2d,k_vit_attn_64,k_vit_gemm_f16w
 %ifdef SASS_SM120
 extern k_gemv_q8_dp4a_pair,k_matvec_q6_k_pair,k_gemv_q5k_pair
 %endif
@@ -182,6 +183,8 @@ input_ids_opt: db '--input-ids',0
 dump_opt: db '--dump-logits',0
 bench_opt: db '--bench',0
 ids_opt: db '--tokens',0
+mmproj_opt: db '--mmproj',0
+image_opt: db '--image',0
 newline: db 10,0
 section .bss
 model_path: resq 1
@@ -251,7 +254,17 @@ _start:
     OPTION bench_opt,.bench
     OPTION dump_opt,.dump
     OPTION input_ids_opt,.input_ids
+    OPTION mmproj_opt,.mmproj
+    OPTION image_opt,.image
     jmp usage_error
+.mmproj:
+    call next_option
+    mov [vis_mmproj_path],rdi
+    jmp .options
+.image:
+    call next_option
+    mov [vis_image_path],rdi
+    jmp .options
 .hmma:
     mov byte [use_imma],0
     jmp .options
@@ -430,6 +443,12 @@ _start:
     call init_resident_top2
 %endif
     call graph_alloc
+    cmp qword [vis_mmproj_path],0
+    je .no_vis
+    cmp qword [vis_image_path],0
+    je .no_vis
+    call vis_init_and_encode
+.no_vis:
     cmp byte [dump_mode],1
     je dump_logits
     cmp byte [bench_mode],1
@@ -509,4 +528,5 @@ fatal:
 %include "host_tokenizer.asm"
 %include "host_chat.asm"
 %include "host_sampling.asm"
+%include "host_vision.asm"
 %include "serve_abi.inc"

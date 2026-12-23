@@ -298,6 +298,25 @@ k_gemm_dp4a_q5_k_gguf equ k_gemm_dp4a_q5_k_gguf_sm61
 global k_gemm_dp4a_q6_k_gguf
 k_gemm_dp4a_q6_k_gguf equ k_gemm_dp4a_q6_k_gguf_sm61
 
+%include "ptx/k_vit_ln_bias.inc"
+global k_vit_ln_bias
+k_vit_ln_bias equ k_vit_ln_bias_sm61
+%include "ptx/k_vit_add_pos.inc"
+global k_vit_add_pos
+k_vit_add_pos equ k_vit_add_pos_sm61
+%include "ptx/k_vit_copy.inc"
+global k_vit_copy
+k_vit_copy equ k_vit_copy_sm61
+%include "ptx/k_vit_rope_2d.inc"
+global k_vit_rope_2d
+k_vit_rope_2d equ k_vit_rope_2d_sm61
+%include "ptx/k_vit_attn_64.inc"
+global k_vit_attn_64
+k_vit_attn_64 equ k_vit_attn_64_sm61
+%include "ptx/k_vit_gemm_f16w.inc"
+global k_vit_gemm_f16w
+k_vit_gemm_f16w equ k_vit_gemm_f16w_sm61
+
 align 256
 sass_end:
 

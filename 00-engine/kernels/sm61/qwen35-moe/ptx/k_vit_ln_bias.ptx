@@ -1,0 +1,128 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_vit_ln_bias: LayerNorm with bias (two-pass mean + variance)
+// block=256, grid=(N_tok, 1, 1), regs<=32, shmem=1024
+.visible .entry k_vit_ln_bias(
+    .param .u64 p_x,
+    .param .u64 p_w,
+    .param .u64 p_b,
+    .param .u64 p_y,
+    .param .u32 p_dim,
+    .param .f32 p_eps,
+    .param .f32 p_inv_dim
+)
+{
+    .shared .align 16 .f32 smem[8];
+    .reg .pred %p0, %p1;
+    .reg .b32 %_saddr, %tx, %row, %lane, %warp, %dim, %i, %off;
+    .reg .b64 %x, %w, %b, %y, %base, %xp, %wp, %bp, %yp;
+    .reg .f32 %eps, %invd, %sum, %ss, %t, %xv, %d, %mean, %inv, %wv, %bv, %yv;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %row, %ctaid.x;
+    and.b32 %lane, %tx, 31;
+    shr.u32 %warp, %tx, 5;
+
+    ld.param.u64 %x, [p_x];
+    ld.param.u64 %w, [p_w];
+    ld.param.u64 %b, [p_b];
+    ld.param.u64 %y, [p_y];
+    ld.param.u32 %dim, [p_dim];
+    ld.param.f32 %eps, [p_eps];
+    ld.param.f32 %invd, [p_inv_dim];
+
+    mul.wide.u32 %base, %row, %dim;
+    shl.b64 %base, %base, 2;
+    add.u64 %x, %x, %base;
+    add.u64 %y, %y, %base;
+
+    // Pass 1: mean
+    mov.f32 %sum, 0f00000000;
+    mov.u32 %i, %tx;
+L_M:
+    setp.ge.u32 %p0, %i, %dim;
+    @%p0 bra L_M_RED;
+    mad.wide.u32 %xp, %i, 4, %x;
+    ld.global.f32 %xv, [%xp];
+    add.rn.f32 %sum, %sum, %xv;
+    add.u32 %i, %i, 256;
+    bra L_M;
+L_M_RED:
+    shfl.sync.bfly.b32 %t, %sum, 16, 31, 0xffffffff; add.rn.f32 %sum, %sum, %t;
+    shfl.sync.bfly.b32 %t, %sum, 8,  31, 0xffffffff; add.rn.f32 %sum, %sum, %t;
+    shfl.sync.bfly.b32 %t, %sum, 4,  31, 0xffffffff; add.rn.f32 %sum, %sum, %t;
+    shfl.sync.bfly.b32 %t, %sum, 2,  31, 0xffffffff; add.rn.f32 %sum, %sum, %t;
+    shfl.sync.bfly.b32 %t, %sum, 1,  31, 0xffffffff; add.rn.f32 %sum, %sum, %t;
+    setp.eq.u32 %p1, %lane, 0;
+    shl.b32 %off, %warp, 2;
+    mov.u32 %_saddr, smem; add.u32 %_saddr, %_saddr, %off;
+    @%p1 st.shared.f32 [%_saddr], %sum;
+    bar.sync 0;
+    mov.u32 %_saddr, smem;
+    ld.shared.f32 %sum, [%_saddr + 0];
+    ld.shared.f32 %t,   [%_saddr + 4];  add.rn.f32 %sum, %sum, %t;
+    ld.shared.f32 %t,   [%_saddr + 8];  add.rn.f32 %sum, %sum, %t;
+    ld.shared.f32 %t,   [%_saddr + 12]; add.rn.f32 %sum, %sum, %t;
+    ld.shared.f32 %t,   [%_saddr + 16]; add.rn.f32 %sum, %sum, %t;
+    ld.shared.f32 %t,   [%_saddr + 20]; add.rn.f32 %sum, %sum, %t;
+    ld.shared.f32 %t,   [%_saddr + 24]; add.rn.f32 %sum, %sum, %t;
+    ld.shared.f32 %t,   [%_saddr + 28]; add.rn.f32 %sum, %sum, %t;
+    mul.rn.f32 %mean, %sum, %invd;
+    bar.sync 0;
+
+    // Pass 2: variance
+    mov.f32 %ss, 0f00000000;
+    mov.u32 %i, %tx;
+L_V:
+    setp.ge.u32 %p0, %i, %dim;
+    @%p0 bra L_V_RED;
+    mad.wide.u32 %xp, %i, 4, %x;
+    ld.global.f32 %xv, [%xp];
+    sub.rn.f32 %d, %xv, %mean;
+    fma.rn.f32 %ss, %d, %d, %ss;
+    add.u32 %i, %i, 256;
+    bra L_V;
+L_V_RED:
+    shfl.sync.bfly.b32 %t, %ss, 16, 31, 0xffffffff; add.rn.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 8,  31, 0xffffffff; add.rn.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 4,  31, 0xffffffff; add.rn.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 2,  31, 0xffffffff; add.rn.f32 %ss, %ss, %t;
+    shfl.sync.bfly.b32 %t, %ss, 1,  31, 0xffffffff; add.rn.f32 %ss, %ss, %t;
+    shl.b32 %off, %warp, 2;
+    mov.u32 %_saddr, smem; add.u32 %_saddr, %_saddr, %off;
+    @%p1 st.shared.f32 [%_saddr], %ss;
+    bar.sync 0;
+    mov.u32 %_saddr, smem;
+    ld.shared.f32 %ss, [%_saddr + 0];
+    ld.shared.f32 %t,  [%_saddr + 4];  add.rn.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [%_saddr + 8];  add.rn.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [%_saddr + 12]; add.rn.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [%_saddr + 16]; add.rn.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [%_saddr + 20]; add.rn.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [%_saddr + 24]; add.rn.f32 %ss, %ss, %t;
+    ld.shared.f32 %t,  [%_saddr + 28]; add.rn.f32 %ss, %ss, %t;
+    mul.rn.f32 %ss, %ss, %invd;
+    add.rn.f32 %ss, %ss, %eps;
+    rsqrt.approx.ftz.f32 %inv, %ss;
+
+    // Pass 3: normalize + scale + bias
+    mov.u32 %i, %tx;
+L_O:
+    setp.ge.u32 %p0, %i, %dim;
+    @%p0 ret;
+    mad.wide.u32 %xp, %i, 4, %x;
+    mad.wide.u32 %wp, %i, 4, %w;
+    mad.wide.u32 %bp, %i, 4, %b;
+    mad.wide.u32 %yp, %i, 4, %y;
+    ld.global.f32 %xv, [%xp];
+    ld.global.f32 %wv, [%wp];
+    ld.global.f32 %bv, [%bp];
+    sub.rn.f32 %d, %xv, %mean;
+    mul.rn.f32 %yv, %d, %inv;
+    fma.rn.f32 %yv, %yv, %wv, %bv;
+    st.global.f32 [%yp], %yv;
+    add.u32 %i, %i, 256;
+    bra L_O;
+}

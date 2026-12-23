@@ -1,0 +1,91 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_vit_rope_2d: In-place GGML_ROPE_TYPE_VISION (d_head=64) on Q and K in qkv[N_tok, 3*dim]
+// 1 warp per (tok, head). block=128 (4 warps), grid=(ceil(N_tok*n_head/4), 1, 1)
+// cs_tab layout: [max_pos, 16, 2] f32 (cos, sin) for p=0..15, theta=pos*10000^(-p/16)
+.visible .entry k_vit_rope_2d(
+    .param .u64 p_qkv,
+    .param .u64 p_cs,
+    .param .u32 p_ntok,
+    .param .u32 p_dim,
+    .param .u32 p_nhead,
+    .param .u32 p_pw_half
+)
+{
+    .reg .pred %p0, %p_hi;
+    .reg .b32 %tx, %warp, %lane, %id, %ntok, %nhead, %tot, %dim, %pw_half;
+    .reg .b32 %tok, %h, %tile, %sub, %my, %mx, %py, %px, %pos, %p, %cidx, %str3;
+    .reg .b64 %qkv, %cs, %qp, %kp, %csp;
+    .reg .f32 %co, %si, %nsi, %q0, %q1, %k0, %k1, %r0, %r1;
+
+    mov.u32 %tx, %tid.x;
+    shr.u32 %warp, %tx, 5;
+    and.b32 %lane, %tx, 31;
+    mov.u32 %id, %ctaid.x;
+    mad.lo.u32 %id, %id, 4, %warp;
+
+    ld.param.u32 %ntok, [p_ntok];
+    ld.param.u32 %nhead, [p_nhead];
+    mul.lo.u32 %tot, %ntok, %nhead;
+    setp.ge.u32 %p0, %id, %tot;
+    @%p0 ret;
+
+    ld.param.u64 %qkv, [p_qkv];
+    ld.param.u64 %cs, [p_cs];
+    ld.param.u32 %dim, [p_dim];
+    ld.param.u32 %pw_half, [p_pw_half];
+
+    div.u32 %tok, %id, %nhead;
+    rem.u32 %h, %id, %nhead;
+
+    // 2x2 merged spatial tile order: (2*my+dy, 2*mx+dx)
+    shr.u32 %tile, %tok, 2;
+    and.b32 %sub, %tok, 3;
+    div.u32 %my, %tile, %pw_half;
+    rem.u32 %mx, %tile, %pw_half;
+    shl.b32 %my, %my, 1;
+    shl.b32 %mx, %mx, 1;
+    shr.u32 %py, %sub, 1;
+    and.b32 %px, %sub, 1;
+    add.u32 %py, %my, %py;
+    add.u32 %px, %mx, %px;
+
+    setp.ge.u32 %p_hi, %lane, 16;
+    selp.u32 %pos, %px, %py, %p_hi;
+    and.b32 %p, %lane, 15;
+    shl.b32 %cidx, %pos, 4;
+    add.u32 %cidx, %cidx, %p;
+    mad.wide.u32 %csp, %cidx, 8, %cs;
+    ld.global.v2.f32 {%co, %si}, [%csp];
+
+    mul.lo.u32 %str3, %dim, 3;
+    mul.lo.u32 %cidx, %tok, %str3;
+    mad.lo.u32 %cidx, %h, 64, %cidx;
+    add.u32 %cidx, %cidx, %lane;
+    mad.wide.u32 %qp, %cidx, 4, %qkv;
+    mad.wide.u32 %kp, %dim, 4, %qp;
+
+    ld.global.f32 %q0, [%qp + 0];
+    ld.global.f32 %q1, [%qp + 128];
+    ld.global.f32 %k0, [%kp + 0];
+    ld.global.f32 %k1, [%kp + 128];
+
+    // r0 = x0*c - x1*s, r1 = x0*s + x1*c
+    neg.f32 %nsi, %si;
+    mul.rn.f32 %r0, %q0, %co;
+    fma.rn.f32 %r0, %q1, %nsi, %r0;
+    mul.rn.f32 %r1, %q0, %si;
+    fma.rn.f32 %r1, %q1, %co, %r1;
+    st.global.f32 [%qp + 0], %r0;
+    st.global.f32 [%qp + 128], %r1;
+
+    mul.rn.f32 %r0, %k0, %co;
+    fma.rn.f32 %r0, %k1, %nsi, %r0;
+    mul.rn.f32 %r1, %k0, %si;
+    fma.rn.f32 %r1, %k1, %co, %r1;
+    st.global.f32 [%kp + 0], %r0;
+    st.global.f32 [%kp + 128], %r1;
+    ret;
+}

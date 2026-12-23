@@ -1,0 +1,111 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_vit_attn_64: Bidirectional full multi-head attention (hdim=64) over qkv[N_tok, 3*dim]
+// 1 warp per (tok, head). block=128 (4 warps), grid=(ceil(N_tok/4), n_head, 1)
+// Writes out[N_tok, dim].
+.visible .entry k_vit_attn_64(
+    .param .u64 p_qkv,
+    .param .u64 p_out,
+    .param .u32 p_ntok,
+    .param .u32 p_dim,
+    .param .f32 p_scale
+)
+{
+    .reg .pred %p0, %p1;
+    .reg .b32 %tx, %warp, %lane, %qt, %h, %ntok, %dim, %str3, %str3_b, %kt, %off;
+    .reg .b64 %qkv, %out, %qp, %kp, %vp, %op;
+    .reg .f32 %scale, %log2e, %q0, %q1, %k0, %k1, %v0, %v1, %dot, %sh;
+    .reg .f32 %m, %mn, %l, %alpha, %pr, %o0, %o1, %invl, %tmp;
+
+    mov.u32 %tx, %tid.x;
+    shr.u32 %warp, %tx, 5;
+    and.b32 %lane, %tx, 31;
+    mov.u32 %qt, %ctaid.x;
+    mad.lo.u32 %qt, %qt, 4, %warp;
+    mov.u32 %h, %ctaid.y;
+
+    ld.param.u32 %ntok, [p_ntok];
+    setp.ge.u32 %p0, %qt, %ntok;
+    @%p0 ret;
+
+    ld.param.u64 %qkv, [p_qkv];
+    ld.param.u64 %out, [p_out];
+    ld.param.u32 %dim, [p_dim];
+    ld.param.f32 %scale, [p_scale];
+    mov.f32 %log2e, 0f3FB8AA3B; // 1.4426950408889634
+
+    mul.lo.u32 %str3, %dim, 3;
+    shl.b32 %str3_b, %str3, 2;
+
+    // Q[qt, h, lane / lane+32]
+    mul.lo.u32 %off, %qt, %str3;
+    mad.lo.u32 %off, %h, 64, %off;
+    add.u32 %off, %off, %lane;
+    mad.wide.u32 %qp, %off, 4, %qkv;
+    ld.global.f32 %q0, [%qp + 0];
+    ld.global.f32 %q1, [%qp + 128];
+
+    // K[0, h, lane], V[0, h, lane]
+    mad.lo.u32 %off, %h, 64, %lane;
+    add.u32 %off, %off, %dim;
+    mad.wide.u32 %kp, %off, 4, %qkv;
+    mad.wide.u32 %vp, %dim, 4, %kp;
+
+    mov.f32 %m, 0fFF800000; // -inf
+    mov.f32 %l, 0f00000000;
+    mov.f32 %o0, 0f00000000;
+    mov.f32 %o1, 0f00000000;
+
+    mov.u32 %kt, 0;
+L_K:
+    ld.global.f32 %k0, [%kp + 0];
+    ld.global.f32 %k1, [%kp + 128];
+    mul.rn.f32 %dot, %q0, %k0;
+    fma.rn.f32 %dot, %q1, %k1, %dot;
+    shfl.sync.bfly.b32 %sh, %dot, 16, 31, 0xffffffff; add.rn.f32 %dot, %dot, %sh;
+    shfl.sync.bfly.b32 %sh, %dot, 8,  31, 0xffffffff; add.rn.f32 %dot, %dot, %sh;
+    shfl.sync.bfly.b32 %sh, %dot, 4,  31, 0xffffffff; add.rn.f32 %dot, %dot, %sh;
+    shfl.sync.bfly.b32 %sh, %dot, 2,  31, 0xffffffff; add.rn.f32 %dot, %dot, %sh;
+    shfl.sync.bfly.b32 %sh, %dot, 1,  31, 0xffffffff; add.rn.f32 %dot, %dot, %sh;
+    mul.rn.f32 %dot, %dot, %scale;
+
+    max.f32 %mn, %m, %dot;
+    sub.rn.f32 %tmp, %m, %mn;
+    mul.rn.f32 %tmp, %tmp, %log2e;
+    ex2.approx.ftz.f32 %alpha, %tmp;
+
+    sub.rn.f32 %tmp, %dot, %mn;
+    mul.rn.f32 %tmp, %tmp, %log2e;
+    ex2.approx.ftz.f32 %pr, %tmp;
+
+    ld.global.f32 %v0, [%vp + 0];
+    ld.global.f32 %v1, [%vp + 128];
+
+    mul.rn.f32 %l, %l, %alpha;
+    add.rn.f32 %l, %l, %pr;
+    mul.rn.f32 %o0, %o0, %alpha;
+    fma.rn.f32 %o0, %pr, %v0, %o0;
+    mul.rn.f32 %o1, %o1, %alpha;
+    fma.rn.f32 %o1, %pr, %v1, %o1;
+    mov.f32 %m, %mn;
+
+    mad.wide.u32 %kp, %str3, 4, %kp;
+    mad.wide.u32 %vp, %str3, 4, %vp;
+    add.u32 %kt, %kt, 1;
+    setp.lt.u32 %p1, %kt, %ntok;
+    @%p1 bra L_K;
+
+    rcp.approx.ftz.f32 %invl, %l;
+    mul.rn.f32 %o0, %o0, %invl;
+    mul.rn.f32 %o1, %o1, %invl;
+
+    mul.lo.u32 %off, %qt, %dim;
+    mad.lo.u32 %off, %h, 64, %off;
+    add.u32 %off, %off, %lane;
+    mad.wide.u32 %op, %off, 4, %out;
+    st.global.f32 [%op + 0], %o0;
+    st.global.f32 [%op + 128], %o1;
+    ret;
+}

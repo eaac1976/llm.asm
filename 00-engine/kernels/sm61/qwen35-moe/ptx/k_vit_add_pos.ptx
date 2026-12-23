@@ -1,0 +1,35 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// k_vit_add_pos: x[i] += pos[i] for i in 0..N-1
+// block=256, grid=(ceil(N/256), 1, 1), regs<=16, shmem=0
+.visible .entry k_vit_add_pos(
+    .param .u64 p_x,
+    .param .u64 p_pos,
+    .param .u32 p_N
+)
+{
+    .reg .pred %p0;
+    .reg .b32 %i, %tx, %N;
+    .reg .b64 %x, %pos, %off;
+    .reg .f32 %a, %b;
+
+    mov.u32 %tx, %tid.x;
+    mov.u32 %i, %ctaid.x;
+    mad.lo.u32 %i, %i, 256, %tx;
+    ld.param.u32 %N, [p_N];
+    setp.ge.u32 %p0, %i, %N;
+    @%p0 ret;
+
+    ld.param.u64 %x, [p_x];
+    ld.param.u64 %pos, [p_pos];
+    mul.wide.u32 %off, %i, 4;
+    add.u64 %x, %x, %off;
+    add.u64 %pos, %pos, %off;
+    ld.global.f32 %a, [%x];
+    ld.global.f32 %b, [%pos];
+    add.rn.f32 %a, %a, %b;
+    st.global.f32 [%x], %a;
+    ret;
+}
