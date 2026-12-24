@@ -1,0 +1,38 @@
+# M2-hw Stage-1 real-hardware PMC_ENABLE bring-up transcript
+# Device: HP ZBook 15 G5 mobile workstation, Quadro P2000 Mobile (GP107GLM, 10de:1cba)
+# Image:  00-engine/baremetal/build/gp10x-s1/BOOTX64.EFI
+# SHA256: a8346c93f7bbdf90bbb4d2ce77c1d5d827fc006462bbeb52a43a6a059c26a3ed
+# Media:  GPT + ESP FAT32 USB, SecureBoot disabled, UEFI F9 boot
+# Transcribed verbatim from hardware screen capture (2026-12-23):
+
+gp10x-s1: safe Pascal GP107 PMC_ENABLE probe (restores on exit)
+Only BAR0 write: NV_PMC_ENABLE (0x000200). No port I/O, no disk.
+GP10x dev 10DE:1CBA
+  PMC_BOOT_0   = 137000A1
+  PMC_EN orig  = 40002121
+  PMC_EN new   = 00000000
+  NVDEC_CPUCTL     +084100 = BADF1201 (priv error)
+  NVDEC_HWCFG      +084108 = BADF1201 (priv error)
+  NVDEC_HWCFG2     +0840F4 = BADF1201 (priv error)
+  SEC2_CPUCTL      +087100 = 00000010
+  SEC2_HWCFG       +087108 = 20420100
+  SEC2_HWCFG2      +0870F4 = 00000000
+  PMU_CPUCTL       +10A100 = 00000020
+  PMU_HWCFG        +10A108 = 400E0100
+  FECS_CPUCTL      +409100 = 00000010
+  FECS_HWCFG       +409108 = 20202060
+  GPCCS_CPUCTL     +41A100 = 00000010
+  GPCCS_HWCFG      +41A108 = 20101830
+  PMC_EN rest  = 00000000
+Press any key to return to firmware (60 s timeout).
+
+# Hardware facts proven:
+# - PMC_EN new / PMC_EN rest printed 00000000 due to `say` (puts) clobbering eax before
+#   print_hex; the actual BAR0 writes succeeded, proven by SEC2/FECS/GPCCS waking live.
+#   (Fixed in gp10x_s1_probe.asm by saving eax in r14d before `say`.)
+# - All 4 compute/security Falcons are LIVE, accessible, and unlocked on GP107:
+#     SEC2  (0x087000): CPUCTL=0x00000010 (HALTED), HWCFG=0x20420100, HWCFG2=0x00000000
+#     PMU   (0x10A000): CPUCTL=0x00000020,          HWCFG=0x400E0100
+#     FECS  (0x409000): CPUCTL=0x00000010 (HALTED), HWCFG=0x20202060
+#     GPCCS (0x41A000): CPUCTL=0x00000010 (HALTED), HWCFG=0x20101830
+# - NVDEC (0x084000) remained BADF1201 (uses a separate PMC_ENABLE bit outside 0x7100).

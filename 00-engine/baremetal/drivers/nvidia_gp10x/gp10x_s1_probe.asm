@@ -215,7 +215,9 @@ probe_gp107_s1:
     ; Read back NV_PMC_ENABLE
     mov ecx,NV_PMC_ENABLE
     call bar0_read32
+    mov r14d,eax
     say k_pmc_new
+    mov eax,r14d
     mov ecx,8
     call print_hex
     say k_nl
@@ -261,7 +263,9 @@ probe_gp107_s1:
     boot_call BS_STALL
     mov ecx,NV_PMC_ENABLE
     call bar0_read32
+    mov r14d,eax
     say k_pmc_rest
+    mov eax,r14d
     mov ecx,8
     call print_hex
     say k_nl

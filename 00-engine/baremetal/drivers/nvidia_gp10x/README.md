@@ -43,6 +43,12 @@ To boot on a FAT32 USB stick, copy `build/nvprobe-gp10x/BOOTX64.EFI` to `/EFI/BO
   - `gp10x_host.inc`: `4 KiB` instance block (`RAMFC`/`PDB`), `CCSR` channel bind, `RUNLIST_BASE`/`SUBMIT` handshake, `GPFIFO` ring wrap + `USERD GPPut`, and exact Pascal `0xC0C0` / `0xC0B5` pushbuffer emitters (matching `00-engine/kernels/sm61/dense/nvrm_consts.inc` word-for-word).
   - Reuses `drivers/nvidia_ga10x/gmmu_v2.asm` directly for Pascal `GP107` 5-level page tables (`2 MiB` FB + `4 KiB` sysmem map/walk verified).
   - Verified via `python3 tests/gp10x_m1_test.py` and `python3 tests/gp10x_m2_test.py` (`0` failures).
-- **M2-hw (next)**: Build standalone `BOOTX64.EFI` wiring `gp10x_acr.inc` + `gp10x_host.inc` + `fecs`/`gpccs` + `sm61/dense/hello_sm61.inc` (`QMD V02_01`) with strict MMIO allow-list audit before running on USB.
+- **M2-hw Stage 1 (`gp10x-s1`, DONE on Quadro P2000 Mobile)**: Full transcript in [../../evidence/gp10x-s1.txt](../../evidence/gp10x-s1.txt). Setting `NV_PMC_ENABLE |= PFIFO|PGRAPH|PMU|SEC2` (`0x7100`) cleanly wakes all 4 needed Falcons on real `GP107` hardware:
+  - `SEC2` (`0x087000`): `CPUCTL = 0x10` (`HALTED`), `HWCFG = 0x20420100`, `HWCFG2 = 0x00000000` (no lockdown)
+  - `PMU` (`0x10A000`): `CPUCTL = 0x20`, `HWCFG = 0x400E0100`
+  - `FECS` (`0x409000`): `CPUCTL = 0x10` (`HALTED`), `HWCFG = 0x20202060`
+  - `GPCCS` (`0x41A000`): `CPUCTL = 0x10` (`HALTED`), `HWCFG = 0x20101830`
+  - `NVDEC` (`0x084000`) remained `BADF1201` (needs a separate `PMC_ENABLE` bit outside `0x7100`).
+- **M2-hw Stage 2 (next)**: Standalone `BOOTX64.EFI` wiring `gp10x_acr.inc` + `gp10x_host.inc` + `fecs`/`gpccs` + `sm61/dense/hello_sm61.inc` (`QMD V02_01`) with strict MMIO allow-list audit before running on USB.
 - **M2**: `GR` (`0xC0C0` compute via `fecs`/`gpccs` microcode) + `CE` copy channel + SM61 `hello` kernel roundtrip (`256/256`).
 - **M3**: Wire up `00-engine/kernels/sm61/qwen35-moe` (full `4096 MiB` VRAM, no desktop compositor overhead).
