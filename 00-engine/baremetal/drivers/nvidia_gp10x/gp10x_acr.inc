@@ -242,6 +242,7 @@ gp10x_wpr_layout:
     mov eax, -1
     ret
 
+%ifndef GP10X_ACR_PARSE_ONLY
 ; int gp10x_flcn_hs_load_and_kick(void *bar0, u32 base, const void *hs_buf,
 ;                                 const void *hs_desc, void *work_dmem,
 ;                                 u32 mailbox0_in, u32 max_iters)
@@ -364,3 +365,4 @@ gp10x_flcn_hs_load_and_kick:
     pop rbp
     pop rbx
     ret
+%endif
