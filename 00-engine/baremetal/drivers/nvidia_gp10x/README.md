@@ -58,6 +58,9 @@ To boot on a FAT32 USB stick, copy `build/nvprobe-gp10x/BOOTX64.EFI` to `/EFI/BO
   - **`SEC2` & `PMU` `IMEM0` PIO `[PASS]`** (`0xA55A1234`); `FECS`/`GPCCS` `IMEM0` are HW write-protected (expected: loaded by `ACR` in LS mode).
   - Exact silicon `PMC_ENABLE` reset bits & runlist IDs discovered from `PTOP`: `GR0` (`bit 12`, `rl=0`), `CE0` (`bit 6`, `rl=0`), `CE1` (`bit 7`, `rl=0`), `CE2` (`bit 21`, `rl=5`), `CE3` (`bit 22`, `rl=6`), `NVDEC` (`bit 15`, `rl=1`), `SEC2` (`bit 14`, `rl=3`).
   - `PMC_ENABLE` cleanly restored (`0x40002121`).
-- **M2-hw Stage 4 (next)**: Bare-metal async **`CE2` (`0xC0B5`, `rl=5`, `bit 21`)** `256`-word VRAM→VRAM copy roundtrip over `GMMU v2` + `PFIFO` + `GPFIFO` + `RUNLIST` (no `ACR`/`FECS` needed!), plus `NVDEC` (`bit 15`) status check, followed by `ACR`/`HS` + `FECS`/`GPCCS` + `sm61/dense/hello_sm61.inc`.
+- **M2-hw Stage 4 (`gp10x-s4`..`s4d`, in progress — USB `GP10XS4.LOG` active!)**: Captures in [../../evidence/gp10x-s4.txt](../../evidence/gp10x-s4.txt), [../../evidence/gp10x-s4b.txt](../../evidence/gp10x-s4b.txt), and [../../evidence/gp10x-s4c.txt](../../evidence/gp10x-s4c.txt):
+  - **`NVDEC` (`0x084000`) woke live with `bit 15`**: `CPUCTL = 0x10` (`HALTED`), `HWCFG = 0x2040C028` → **all 5 `GP107` Falcons proven live**.
+  - `RL5_LO = 0x20084D56` (runlist 5 accepted cleanly), `CCSR0 = 0x20084D55`, `CCSR0_HI = 0x11000001` (`ENABLE=1`, `STATUS=1`, `NEXT=1`), `SCHED_ERR = 0`, `MMU_FI = 0 0`.
+  - Root cause identified via `BIND_ERR (0x00252C) = 0x00000002` (`SNOOP_WITHOUT_BAR1`; `BAR1_BLK = 0x000FFF00`). `gp10x-s4d` saves/sets `NV_PFIFO_BAR1_BASE (0x002254) = 0x10000000` and restores both `0x002254` and `PMC_ENABLE` on exit.
 - **M2**: `GR` (`0xC0C0` compute via `fecs`/`gpccs` microcode) + `CE` copy channel + SM61 `hello` kernel roundtrip (`256/256`).
 - **M3**: Wire up `00-engine/kernels/sm61/qwen35-moe` (full `4096 MiB` VRAM, no desktop compositor overhead).

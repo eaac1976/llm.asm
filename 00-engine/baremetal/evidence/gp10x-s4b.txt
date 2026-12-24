@@ -1,0 +1,23 @@
+# M2-hw Stage-4b real-hardware NVDEC(bit15) + CE2(0xC0B5, rl=5) CCSR+4 log capture
+# Device: HP ZBook 15 G5 mobile workstation, Quadro P2000 Mobile (GP107GLM, 10de:1cba)
+# Image:  00-engine/baremetal/build/gp10x-s4/BOOTX64.EFI
+# SHA256: e8afd902042e58c340e3660ee12570d4aa504adad59e1006f4e986bbb1d908af
+# Source: \GP10XS4.LOG written directly to boot USB volume (2026-12-23)
+
+gp10x-s4b: NVDEC(bit15) + CE2(0xC0B5, rl=5) CCSR+4 test
+NVDEC CPUCTL/HWCFG = 00000010 2040C028
+DMA pages @ PA = 84D15000
+GMMU v2 OK (6x4K sysmem mapped)
+FIFO_INTR pre = 00000000
+SEM=00000000 DST0=00000000 MATCH=0/256
+RL5=00000000 CCSR0=20084D55 CCSR0_HI=11000001
+ENG5=00000000 GPGET=00000000 FIFO_INTR=00000001
+PBDMA0=10011111 PB_GP=80000000 00000000
+PMC_EN rest = 40002121
+
+# Key hardware findings:
+# - FIFO_INTR pre = 00000000 -> FIFO_INTR = 00000001 (BIND_ERROR) is 100% triggered by our bind/runlist.
+# - CCSR0_HI = 11000001 -> ENABLE (bit 28), STATUS=1 (bit 24), and NEXT (bit 0) all latched!
+# - CCSR0 = 20084D55 -> frame 0x84D55 (PG_INST) + SYS_COH (bits 29:28 = 2) latched.
+# - ENG5 = 00000000, GPGET = 00000000, PB_GP = 80000000 00000000 -> PBDMA stopped at BIND_ERROR before fetch.
+# - PMC_ENABLE cleanly restored to 0x40002121.

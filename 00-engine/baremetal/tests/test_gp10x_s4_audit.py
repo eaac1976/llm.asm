@@ -21,7 +21,7 @@ ALLOWED_SLOTS = {
     "SFS": {8},                # OpenVolume on LoadedImage->DeviceHandle only
     "File": {8, 16, 40, 80},   # Open, Close, Write, Flush (GP10XS4.LOG)
 }
-EXPECTED_WRITE_OFFS = {0x200, 0x2270, 0x2274, 0x800000}
+EXPECTED_WRITE_OFFS = {0x200, 0x2254, 0x2270, 0x2274, 0x800000, 0x800004}
 
 
 def disasm(path: Path):
@@ -106,7 +106,7 @@ def main() -> int:
     mw_ins = [t for a, t in reach if fn_lo <= a < fn_hi]
     checked = {int(m.group(1), 16) for t in mw_ins if (m := re.match(r"cmp ecx, 0x([0-9a-f]+)$", t))}
     check(len(mw) == 1 and fn_lo <= mw[0][0] < fn_hi and checked == EXPECTED_WRITE_OFFS,
-          f"single Mem.Write guarded by exact 4-offset allow-list: bad_diff={checked ^ EXPECTED_WRITE_OFFS}")
+          f"single Mem.Write guarded by exact 6-offset allow-list: bad_diff={checked ^ EXPECTED_WRITE_OFFS}")
 
     for name, guid in FORBIDDEN_GUIDS.items():
         check(guid not in img, f"{name} absent")

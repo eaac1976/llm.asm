@@ -1,0 +1,24 @@
+# M2-hw Stage-4 real-hardware NVDEC(bit15) + CE2(0xC0B5, rl=5) log capture
+# Device: HP ZBook 15 G5 mobile workstation, Quadro P2000 Mobile (GP107GLM, 10de:1cba)
+# Image:  00-engine/baremetal/build/gp10x-s4/BOOTX64.EFI
+# SHA256: c361663d4a62e903dcc5208356b8d967029fa34b4fa21e9aa17072672280832f
+# Source: \GP10XS4.LOG written directly to boot USB volume (2026-12-23)
+
+gp10x-s4: NVDEC(bit15) + CE2(0xC0B5, rl=5) DMA copy test
+NVDEC CPUCTL/HWCFG = 00000010 2040C028
+DMA pages @ PA = 84D15000
+GMMU v2 OK (6x4K sysmem mapped)
+SEM=00000000 DST0=00000000 MATCH=0/256
+RL5=00000000 CCSR0=20084D55
+FIFO_INTR=00000001 PBDMA0=10011111 MMU_FLT=BADF5040
+PMC_EN rest = 40002121
+
+# Key hardware findings:
+# - NVDEC (0x084000) woke live with PMC_ENABLE bit 15:
+#     CPUCTL = 0x00000010 (HALTED), HWCFG = 0x2040C028 (IMEM=10 KiB, DMEM=24 KiB).
+#   All 5 GP107 Falcons (NVDEC, SEC2, PMU, FECS, GPCCS) are now proven live.
+# - RL5 = 0x00000000 -> RUNLIST_SUBMIT (rl=5, CE2) completed cleanly.
+# - CCSR0 read back 0x20084D55 after writing 0xA0084D55 (bit 31 auto-cleared/not sticky;
+#   page frame 0x84D55 = 0x84D55000 and target=2 SYS_COH at bits 29:28 latched).
+# - FIFO_INTR = 0x00000001 (BIND_ERROR bit 0 on PFIFO).
+# - PMC_ENABLE cleanly restored to 0x40002121.
