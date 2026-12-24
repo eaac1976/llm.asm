@@ -38,10 +38,11 @@ To boot on a FAT32 USB stick, copy `build/nvprobe-gp10x/BOOTX64.EFI` to `/EFI/BO
   - `PMC_BOOT_0 = 0x137000A1` (`GP107 A1`), `PMC_BOOT_42 = 0x137A1000` (`arch=0x13, impl=7`).
   - `MMU_LOCAL_MEM_RNG = 0x207` → exact **`4096 MiB`** VRAM (`32 << (7+20)`, no ECC tax).
   - `MMU_VPR_SCRUB = 0x00000003`, `PMC_ENABLE = 0x40002121`: **`PMU` (`0x10a000`) is live** (`PMU_CPUCTL = 0x20`, `PMU_HWCFG = 0x400E0100` → **`64 KiB` IMEM / `56 KiB` DMEM**), while `0x084000` (`NVDEC`, labeled `SEC2` in the initial probe table), `FECS` (`0x409000`), and `GPCCS` (`0x41a000`) return `BADF1201`/`BADF1200` (in reset/clock-gated). On `GP107`, **`SEC2` is at `0x087000`**.
-- **M1 (in progress — Falcon + HS/ACR + GMMU v2 passing host mock suite)**:
+- **M1 / M2-host (passing host mock suites — zero GPU risk)**:
   - `gp10x_regs.inc`, `gp10x_falcon.inc` (SysV NASM Falcon PIO loader + `PMC_ENABLE`/`PRAMIN` helpers), `gp10x_fw_tool.py` (parses all 23 `/lib/firmware/nvidia/gp107/` blobs and 5 `nvfw_bin_hdr` headers), and `gp10x_acr.inc` (HS header validator, signature patcher, Pascal `4096 MiB` WPR layout, and async HS boot sequence).
+  - `gp10x_host.inc`: `4 KiB` instance block (`RAMFC`/`PDB`), `CCSR` channel bind, `RUNLIST_BASE`/`SUBMIT` handshake, `GPFIFO` ring wrap + `USERD GPPut`, and exact Pascal `0xC0C0` / `0xC0B5` pushbuffer emitters (matching `00-engine/kernels/sm61/dense/nvrm_consts.inc` word-for-word).
   - Reuses `drivers/nvidia_ga10x/gmmu_v2.asm` directly for Pascal `GP107` 5-level page tables (`2 MiB` FB + `4 KiB` sysmem map/walk verified).
-  - Verified on mock 16 MiB BAR0 + async mock Falcon thread via `python3 tests/gp10x_m1_test.py` (`0` failures).
-  - Next in M1: `PFIFO`/HOST channel + runlist + `M2` (`GR 0xC0C0` `fecs`/`gpccs` + `CE 0xC0B5` + SM61 `hello` kernel).
+  - Verified via `python3 tests/gp10x_m1_test.py` and `python3 tests/gp10x_m2_test.py` (`0` failures).
+- **M2-hw (next)**: Build standalone `BOOTX64.EFI` wiring `gp10x_acr.inc` + `gp10x_host.inc` + `fecs`/`gpccs` + `sm61/dense/hello_sm61.inc` (`QMD V02_01`) with strict MMIO allow-list audit before running on USB.
 - **M2**: `GR` (`0xC0C0` compute via `fecs`/`gpccs` microcode) + `CE` copy channel + SM61 `hello` kernel roundtrip (`256/256`).
 - **M3**: Wire up `00-engine/kernels/sm61/qwen35-moe` (full `4096 MiB` VRAM, no desktop compositor overhead).
