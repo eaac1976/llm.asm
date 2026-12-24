@@ -56,7 +56,8 @@
 %define PMC_ENABLE_S4 (NV_PMC_ENABLE_PFIFO | NV_PMC_ENABLE_PGRAPH | NV_PMC_ENABLE_PMU | NV_PMC_ENABLE_SEC2 | NV_PMC_ENABLE_NVDEC | NV_PMC_ENABLE_CE2)
 
 ; Page layout inside 80-page (< 4 GiB) allocation
-%define DMA_PAGES       80
+%define DMA_PAGES       96
+%define PG_INST_BASE    72
 %define PG_GMMU_ARENA   0      ; 64 pages (0..63)
 %define PG_INST         64
 %define PG_RUNLIST      65
@@ -288,7 +289,10 @@ test_ce2:
     jb .map_lp
     say k_gmmu_ok
 
-    ; 4. Fill src pattern (0xC0B50000 + i) and zero dst / sem
+    ; 4. Patch all 6 GMMU v2 leaf PTEs from Ampere KIND=6 -> Pascal PITCH KIND=0!
+    call patch_pte_kind0
+
+    ; Fill src pattern (0xC0B50000 + i)
     lea rdi,[r12 + PG_SRC * 4096]
     xor ecx,ecx
 .src_lp:
@@ -310,119 +314,195 @@ test_ce2:
     mov r8d,VA_SEM
     mov r9d,SEM_PAYLOAD
     call gp10x_pb_emit_ce_copy
-    lea r15d,[eax + 2]                  ; total pb dwords (16)
+    lea r15d,[eax + 2]
+    mov [pb_dwords],r15d
 
-    ; 6. Build GPFIFO entry 0 -> VA_PB, length=r15d; set USERD GPPut=1
+    ; Snapshot baseline before enabling
+    say k_pre
+    mov ecx,0x002100
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_sp
+    mov ecx,0x044100
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_sp
+    mov ecx,0x044108
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_nl
+
+    ; Save & enable PFIFO BAR1_BASE (0x002254 = 0x10000000)
+    mov ecx,0x002254
+    call bar0_read32
+    mov [bar1_base_orig],eax
+    mov eax,0x10000000
+    mov ecx,0x002254
+    call bar0_write32_checked
+
+    ; Build GPFIFO[0] once
     lea rdi,[r12 + PG_GPFIFO * 4096]
     lea rsi,[r12 + PG_USERD * 4096]
     mov dword [gp_put],0
     lea rdx,[gp_put]
     mov ecx,511
     mov r8d,VA_PB
-    mov r9d,r15d
+    mov r9d,[pb_dwords]
     call gp10x_gpfifo_push
 
-    ; 7. Build 4 KiB instance block (PDB = r12, gpfifo=VA_GPFIFO, log2=9, ap=2)
-    lea rdi,[r12 + PG_INST * 4096]
+    ; Run 10-trial sweep on dedicated chid=0..9 (NO PFIFO bit-8 toggle, NO RL5 count=0!)
+    ; ALL trials already have KIND=0 leaf PTEs.
+    ; Flags bitmask (r13d):
+    ;   bit 0: RAMFC[0x84] = 0x20000000 (PB_HEADER TYP_INC)
+    ;   bit 1: RAMFC[0x9C] = 0x100, RAMFC[0xFC] = 0x1C000000
+    ;   bit 2: PDB_NO_VER2 (clear bit 10)
+    ;   bit 3: PDB_BIG64K  (set bit 11)
+    ;   bit 4: PB_DIR (bypass GPFIFO: RAMFC[0x54]=VA_PB, 0x5C=VA_PB+64, 0x00=0)
+    ;   bit 5: RL5_BEFORE_ENABLE
+    ;   bit 6: PDB_NO_VOL  (clear bit 2)
+    ;   bit 7: RAMFC_GP_PUT0 (leave RAMFC[0x00]=0, rely on USERD[0x8C]=1)
+    mov dword [trial_idx],0
+.sweep_lp:
+    mov eax,[trial_idx]
+    cmp eax,10
+    jae .sweep_done
+    lea rbx,[trial_flags]
+    mov r13d,[rbx + rax*4]
+
+    ; Dedicated INST page pointer in r15 (pages 72..81)
+    mov eax,[trial_idx]
+    add eax,PG_INST_BASE
+    shl eax,12
+    lea r15,[r12 + rax]
+
+    ; Zero SEM, DST; reset USERD[0x88]=0, USERD[0x8C]=1; RUNLIST[0] = {chid, 0}
+    lea rdi,[r12 + PG_SEM * 4096]
+    xor eax,eax
+    mov ecx,512
+    rep stosq
+    lea rdi,[r12 + PG_DST * 4096]
+    mov ecx,512
+    rep stosq
+    lea rax,[r12 + PG_USERD * 4096]
+    mov dword [rax + 0x88],0
+    mov dword [rax + 0x8C],1
+    lea rdi,[r12 + PG_RUNLIST * 4096]
+    mov eax,[trial_idx]
+    mov [rdi + 0],eax
+    mov dword [rdi + 4],0
+
+    ; Build dedicated 4 KiB instance block at r15
+    mov rdi,r15
     mov rsi,r12
     mov edx,VA_GPFIFO
     mov ecx,9
     mov r8d,2
     mov r9,VA_LIMIT
     call gp10x_host_build_inst
-    ; Prime RAMFC: GP_PUT=1, USERD base (0x48/0x4C)
-    lea rdi,[r12 + PG_INST * 4096]
-    mov dword [rdi + INST_RAMFC_GP_PUT],1
+    mov rdi,r15
+    mov dword [rdi + 0x88],0
+    mov dword [rdi + 0x8C],0
+    mov dword [rdi + 0x90],0
+    mov dword [rdi + 0x94],0
+    ; Exact dev_pbdma.ref.txt RAMFC
+    mov eax,1
+    test r13d,(1 << 7)
+    jz .set_gpp
+    xor eax,eax
+.set_gpp:
+    mov [rdi + 0x00],eax                ; GP_PUT
     lea rax,[r12 + PG_USERD * 4096]
-    mov [rdi + 0x48],eax
+    or  eax,2                           ; USERD SYS_COH
+    mov [rdi + 0x08],eax
     shr rax,32
-    mov [rdi + 0x4C],eax
-    ; Also set USERD[0x88]=0, USERD[0x8C]=1 directly (coherent sysmem)
-    lea rax,[r12 + PG_USERD * 4096]
-    mov dword [rax + 0x88],0
-    mov dword [rax + 0x8C],1
+    mov [rdi + 0x0C],eax
+    mov dword [rdi + 0x10],0x0000FACE   ; SIGNATURE
+    mov dword [rdi + 0x14],0            ; GP_GET=0
+    mov dword [rdi + 0x48],VA_GPFIFO    ; GP_BASE
+    mov dword [rdi + 0x4C],(9 << 16)    ; GP_BASE_HI (log2=9)
 
-    ; 8. Runlist entry 0: chid=0
-    lea rdi,[r12 + PG_RUNLIST * 4096]
-    mov dword [rdi + 0],0
-    mov dword [rdi + 4],0
+    ; PDB_LO bits
+    mov eax,(1 << 10) | (1 << 2)
+    test r13d,(1 << 2)
+    jz .keep_v2
+    and eax,~(1 << 10)
+.keep_v2:
+    test r13d,(1 << 3)
+    jz .no_b64
+    or  eax,(1 << 11)
+.no_b64:
+    test r13d,(1 << 6)
+    jz .keep_vol
+    and eax,~(1 << 2)
+.keep_vol:
+    or  [rdi + INST_PDB_LO],eax
 
-    ; Flush all 80 pages from CPU cache (unprivileged clflush loop + mfence)
+    ; Optional PB_HEADER TYP_INC (bit 0)
+    test r13d,(1 << 0)
+    jz .no_hdr
+    mov dword [rdi + 0x84],0x20000000
+.no_hdr:
+    ; Optional extra RAMFC fields (bit 1)
+    test r13d,(1 << 1)
+    jz .no_ext
+    mov dword [rdi + 0x9C],0x00000100
+    mov dword [rdi + 0xFC],0x1C000000
+.no_ext:
+    ; Optional direct PB_FETCH/PUT bypass (bit 4)
+    test r13d,(1 << 4)
+    jz .no_pbdir
+    mov dword [rdi + 0x00],0
+    mov dword [rdi + 0x54],VA_PB
+    mov eax,[pb_dwords]
+    shl eax,2
+    add eax,VA_PB
+    mov [rdi + 0x5C],eax
+.no_pbdir:
     call flush_dma_pages
 
-    ; Snapshot FIFO_INTR, CCSR[0], and BAR1_BASE (0x2254) before bind
-    say k_intr_pre
-    mov ecx,0x002100
+    ; Clear stale PB2_INT before binding this fresh channel
+    mov ecx,0x044108
     call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_ccsr_pre
-    mov ecx,NV_PFIFO_CCSR_BASE
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_sp
-    mov ecx,(NV_PFIFO_CCSR_BASE + 4)
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_nl
-
-    ; Save & enable PFIFO BAR1_BASE (0x002254 = 0x10000000) to avoid SNOOP_WITHOUT_BAR1
-    mov ecx,0x002254
-    call bar0_read32
-    mov [bar1_base_orig],eax
-    say k_b1b_pre
-    mov eax,[bar1_base_orig]
-    mov ecx,8
-    call print_hex
-    mov eax,0x10000000
-    mov ecx,0x002254
+    test eax,eax
+    jz .pb_clean
+    mov ecx,0x044108
     call bar0_write32_checked
-    say k_sp
-    mov ecx,0x002254
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_nl
+.pb_clean:
+    ; CCSR[trial_idx] offset in r14d
+    mov r14d,[trial_idx]
+    shl r14d,3
+    add r14d,NV_PFIFO_CCSR_BASE
 
-    ; 9. Bind CCSR[0] (0x800000) + enable channel via CCSR[0]+4 (0x800004 = 0x400)
-    lea rax,[r12 + PG_INST * 4096]
+    ; Bind CCSR[ch] to dedicated INST page r15
+    mov rax,r15
     shr rax,12
     and eax,0x0FFFFFFF
     or  eax,(1 << 31) | (2 << 28)
-    mov ecx,NV_PFIFO_CCSR_BASE
+    mov ecx,r14d
     call bar0_write32_checked
+
+    ; Order: RL5 first (bit 5) vs ENABLE_SET first (default)
+    test r13d,(1 << 5)
+    jnz .rl_first
     mov eax,0x00000400                  ; ENABLE_SET
-    mov ecx,(NV_PFIFO_CCSR_BASE + 4)
+    lea ecx,[r14d + 4]
+    call bar0_write32_checked
+    mov edi,1
+    call submit_rl5_cnt
+    jmp .poll_sem
+.rl_first:
+    mov edi,1
+    call submit_rl5_cnt
+    mov eax,0x00000400                  ; ENABLE_SET
+    lea ecx,[r14d + 4]
     call bar0_write32_checked
 
-    ; 10. Commit RUNLIST 5 (CE2), count=1, sysmem coherent (ap=2)
-    lea rax,[r12 + PG_RUNLIST * 4096]
-    shr rax,12
-    or  eax,(2 << 28)
-    mov ecx,NV_PFIFO_RUNLIST_BASE
-    call bar0_write32_checked
-    mov eax,(GP107_RUNLIST_CE2 << 20) | 1
-    mov ecx,NV_PFIFO_RUNLIST_SUBMIT
-    call bar0_write32_checked
-
-    ; Poll ENG_RUNLIST5 pending (up to 50 ms)
-    mov ebx,50
-.rl_lp:
-    mov ecx,(NV_PFIFO_ENG_RUNLIST_BASE + GP107_RUNLIST_CE2 * 8)
-    call bar0_read32
-    test eax,NV_PFIFO_ENG_RUNLIST_PENDING
-    jz .rl_ok
-    mov edi,1000
-    boot_call BS_STALL
-    dec ebx
-    jnz .rl_lp
-.rl_ok:
-    mov [rl5_stat],eax
-
-    ; 11. Poll semaphore (up to 200 ms, clflush each poll)
-    mov ebx,200
+.poll_sem:
+    ; Poll semaphore up to 25 ms
+    mov ebx,25
     lea r15,[r12 + PG_SEM * 4096]
 .sem_lp:
     clflush [r15]
@@ -437,7 +517,7 @@ test_ce2:
     mov eax,[r15]
     mov [sem_rd],eax
 
-    ; 12. Count matching dwords in dst vs src (clflush dst first)
+    ; Flush & compare DST vs SRC
     lea rsi,[r12 + PG_DST * 4096]
     xor eax,eax
 .fl_dst:
@@ -446,7 +526,6 @@ test_ce2:
     cmp eax,COPY_BYTES
     jb .fl_dst
     mfence
-
     lea rsi,[r12 + PG_SRC * 4096]
     lea rdi,[r12 + PG_DST * 4096]
     xor ecx,ecx
@@ -464,149 +543,96 @@ test_ce2:
     mov eax,[rdi]
     mov [dst0_rd],eax
 
-    ; Print results & diagnostics
-    say k_sem
+    ; Print compact 2-line trial summary
+    say k_t
+    mov eax,[trial_idx]
+    call print_dec
+    say k_ts
     mov eax,[sem_rd]
     mov ecx,8
     call print_hex
-    say k_dst0
+    say k_td
     mov eax,[dst0_rd]
     mov ecx,8
     call print_hex
-    say k_match
+    say k_tm
     mov eax,[match_cnt]
     call print_dec
-    say k_of256
-    say k_nl
-
-    say k_rl5
-    mov eax,[rl5_stat]
-    mov ecx,8
-    call print_hex
-    say k_ccsr
-    mov ecx,NV_PFIFO_CCSR_BASE
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_ccsr_hi
-    mov ecx,(NV_PFIFO_CCSR_BASE + 4)
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_nl
-
-    say k_eng5
-    mov ecx,(0x002640 + 5 * 8)
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_sp
-    mov ecx,(0x002644 + 5 * 8)
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_gpget
-    lea rax,[r12 + PG_USERD * 4096]
-    clflush [rax + 0x88]
-    mfence
-    mov eax,[rax + 0x88]
-    mov ecx,8
-    call print_hex
-    say k_intr
-    mov ecx,0x002100
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_nl
-
-    say k_bind_err
-    mov ecx,0x00252C
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_sched_err
-    mov ecx,0x00254C
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_rl5_lo
-    mov ecx,(0x002280 + 5 * 8)
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_nl
-
-    say k_pbmap
-    mov ecx,0x002390
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_sp
-    mov ecx,(0x002390 + 5 * 4)
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_bar1
-    mov ecx,0x001704
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_nl
-
-    say k_pbdma
-    mov ecx,0x040100
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_sp
-    mov ecx,0x040108
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_pb12
-    mov ecx,0x042100
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_sp
+    say k_tpb
     mov ecx,0x044100
     call bar0_read32
     mov ecx,8
     call print_hex
-    say k_nl
-
-    say k_mmufi
-    mov ecx,0x00259C
-    call bar0_read32
-    mov ecx,8
-    call print_hex
     say k_sp
-    mov ecx,0x0025A0
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_pb_gp
-    mov ecx,0x040088
-    call bar0_read32
-    mov ecx,8
-    call print_hex
-    say k_sp
-    mov ecx,0x04008C
+    mov ecx,0x044108
     call bar0_read32
     mov ecx,8
     call print_hex
     say k_nl
 
-    ; 13. Clean teardown: disable CCSR[0] (+4 ENABLE_CLR, then +0=0), restore PMC_ENABLE
+    say k_tf
+    mov ecx,0x044000
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_sp
+    mov ecx,0x044050
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_sp
+    mov ecx,0x044054
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_sp
+    mov ecx,0x04405C
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_tfi
+    mov ecx,0x002100
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_sp
+    mov ecx,0x00252C
+    call bar0_read32
+    mov ecx,8
+    call print_hex
+    say k_nl
+
+    ; Gentle teardown: ENABLE_CLR + W1C 0x044108 (NO RL5 count=0, NO PFIFO bit-8 toggle!)
     mov eax,0x00000800                  ; ENABLE_CLR
-    mov ecx,(NV_PFIFO_CCSR_BASE + 4)
+    lea ecx,[r14d + 4]
     call bar0_write32_checked
-    xor eax,eax
-    mov ecx,NV_PFIFO_CCSR_BASE
+    mov edi,2000
+    boot_call BS_STALL
+    mov ecx,0x044108
+    call bar0_read32
+    test eax,eax
+    jz .td_ok
+    mov ecx,0x044108
     call bar0_write32_checked
+.td_ok:
     mov edi,1000
     boot_call BS_STALL
+
+    cmp dword [match_cnt],COPY_DWORDS
+    je .win
+    inc dword [trial_idx]
+    jmp .sweep_lp
+
+.win:
+    say k_win
+    mov eax,[trial_idx]
+    call print_dec
+    say k_nl
+.sweep_done:
 .restore:
+    xor eax,eax
+    mov ecx,NV_PFIFO_RUNLIST_BASE
+    call bar0_write32_checked
     mov eax,[bar1_base_orig]
     mov ecx,0x002254
     call bar0_write32_checked
@@ -649,6 +675,53 @@ test_ce2:
     say k_not_pascal
     ret
 
+submit_rl5_cnt:
+    push r14
+    mov r14d,edi
+    lea rax,[r12 + PG_RUNLIST * 4096]
+    shr rax,12
+    or  eax,(2 << 28)
+    mov ecx,NV_PFIFO_RUNLIST_BASE
+    call bar0_write32_checked
+    mov eax,(GP107_RUNLIST_CE2 << 20)
+    or  eax,r14d
+    mov ecx,NV_PFIFO_RUNLIST_SUBMIT
+    call bar0_write32_checked
+    mov ebx,30
+.lp:
+    mov ecx,(NV_PFIFO_ENG_RUNLIST_BASE + GP107_RUNLIST_CE2 * 8)
+    call bar0_read32
+    test eax,NV_PFIFO_ENG_RUNLIST_PENDING
+    jz .ok
+    mov edi,1000
+    boot_call BS_STALL
+    dec ebx
+    jnz .lp
+.ok:
+    mov [rl5_stat],eax
+    pop r14
+    ret
+
+patch_pte_kind0:
+    mov rsi,r12
+    mov ecx,64 * 512
+.lp:
+    mov rax,[rsi]
+    test al,1
+    jz .sk
+    mov rdx,rax
+    shr rdx,56
+    cmp edx,6
+    jne .sk
+    mov rdx,0x00FFFFFFFFFFFFFF
+    and rax,rdx
+    mov [rsi],rax
+.sk:
+    add rsi,8
+    dec ecx
+    jnz .lp
+    ret
+
 flush_dma_pages:
     mov rdi,[dma_pa]
     mov ecx,(DMA_PAGES * 4096) / 64
@@ -688,10 +761,15 @@ bar0_write32_checked:
     je .allow
     cmp ecx,0x002254
     je .allow
-    cmp ecx,NV_PFIFO_CCSR_BASE
+    cmp ecx,0x044108
     je .allow
-    cmp ecx,(NV_PFIFO_CCSR_BASE + 4)
-    je .allow
+    cmp ecx,0x800000
+    jb .not_ccsr
+    cmp ecx,0x80004C
+    ja .not_ccsr
+    test cl,3
+    jz .allow
+.not_ccsr:
     cmp ecx,NV_PFIFO_RUNLIST_BASE
     je .allow
     cmp ecx,NV_PFIFO_RUNLIST_SUBMIT
@@ -930,7 +1008,7 @@ sfs_guid: dd 0x964e5b22
 log_fname: dw 'G','P','1','0','X','S','4','.','L','O','G',0
 hex_digits: db '0123456789ABCDEF'
 
-k_banner:     db 'gp10x-s4d: NVDEC(bit15) + CE2(0xC0B5, rl=5) BAR1_BASE fix',10,0
+k_banner:     db 'gp10x-s4w: CE2(0xC0B5) KIND0+BIG64K ch0..9 sweep',10,0
 k_reloc:      db 'Relocation mismatch; skipped.',10,0
 k_no_gpu:     db 'No 10DE display device found.',10,0
 k_not_pascal: db 'Not Pascal; aborted.',10,0
@@ -960,6 +1038,26 @@ k_pbdma:      db 'PB0=',0
 k_pb12:       db ' PB1/2=',0
 k_mmufi:      db 'MMU_FI=',0
 k_pb_gp:      db ' PB_GP=',0
+trial_flags:
+    dd 0x2B     ; T0/ch0: FULL_COMBO (BIG64K+KIND0+HDR_INC+0x9C/FC+RL5_FIRST)
+    dd 0x3B     ; T1/ch1: T0 + PB_DIR (bypass GPFIFO)
+    dd 0x27     ; T2/ch2: NO_VER2(0x006) + HDR_INC + 0x9C/FC + RL5_FIRST
+    dd 0x6B     ; T3/ch3: NO_VOL(0xC02) + HDR_INC + 0x9C/FC + RL5_FIRST
+    dd 0x0B     ; T4/ch4: T0 with ENABLE_SET first
+    dd 0x23     ; T5/ch5: PDB_406 (128K big) + HDR_INC + 0x9C/FC + RL5_FIRST
+    dd 0x37     ; T6/ch6: NO_VER2 + PB_DIR
+    dd 0x29     ; T7/ch7: BIG64K + HDR_INC + RL5_FIRST (no 0x9C/FC)
+    dd 0x28     ; T8/ch8: BIG64K + RL5_FIRST (no HDR_INC, no 0x9C/FC)
+    dd 0xAB     ; T9/ch9: T0 + RAMFC[0x00]=0 (USERD only)
+k_pre:        db 'PRE FI/PB2=',0
+k_t:          db 'T',0
+k_ts:         db ' S=',0
+k_td:         db ' D=',0
+k_tm:         db ' M=',0
+k_tpb:        db ' PB=',0
+k_tf:         db '  F=',0
+k_tfi:        db ' FI/BE=',0
+k_win:        db 'PASS! WINNING TRIAL = T',0
 k_b1b_pre:    db 'B1B pre/new = ',0
 k_b1b_rest:   db 'B1B rest = ',0
 k_pmc_rest:   db 'PMC_EN rest = ',0
@@ -996,6 +1094,8 @@ cfg_id:       resd 1
 cfg_class:    resd 1
 cfg_cmd:      resd 1
 pmc_orig:     resd 1
+trial_idx:    resd 1
+pb_dwords:    resd 1
 bar1_base_orig: resd 1
 gp_put:       resd 1
 rl5_stat:     resd 1

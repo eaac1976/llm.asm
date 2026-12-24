@@ -58,9 +58,9 @@ To boot on a FAT32 USB stick, copy `build/nvprobe-gp10x/BOOTX64.EFI` to `/EFI/BO
   - **`SEC2` & `PMU` `IMEM0` PIO `[PASS]`** (`0xA55A1234`); `FECS`/`GPCCS` `IMEM0` are HW write-protected (expected: loaded by `ACR` in LS mode).
   - Exact silicon `PMC_ENABLE` reset bits & runlist IDs discovered from `PTOP`: `GR0` (`bit 12`, `rl=0`), `CE0` (`bit 6`, `rl=0`), `CE1` (`bit 7`, `rl=0`), `CE2` (`bit 21`, `rl=5`), `CE3` (`bit 22`, `rl=6`), `NVDEC` (`bit 15`, `rl=1`), `SEC2` (`bit 14`, `rl=3`).
   - `PMC_ENABLE` cleanly restored (`0x40002121`).
-- **M2-hw Stage 4 (`gp10x-s4`..`s4d`, in progress — USB `GP10XS4.LOG` active!)**: Captures in [../../evidence/gp10x-s4.txt](../../evidence/gp10x-s4.txt), [../../evidence/gp10x-s4b.txt](../../evidence/gp10x-s4b.txt), and [../../evidence/gp10x-s4c.txt](../../evidence/gp10x-s4c.txt):
-  - **`NVDEC` (`0x084000`) woke live with `bit 15`**: `CPUCTL = 0x10` (`HALTED`), `HWCFG = 0x2040C028` → **all 5 `GP107` Falcons proven live**.
-  - `RL5_LO = 0x20084D56` (runlist 5 accepted cleanly), `CCSR0 = 0x20084D55`, `CCSR0_HI = 0x11000001` (`ENABLE=1`, `STATUS=1`, `NEXT=1`), `SCHED_ERR = 0`, `MMU_FI = 0 0`.
-  - Root cause identified via `BIND_ERR (0x00252C) = 0x00000002` (`SNOOP_WITHOUT_BAR1`; `BAR1_BLK = 0x000FFF00`). `gp10x-s4d` saves/sets `NV_PFIFO_BAR1_BASE (0x002254) = 0x10000000` and restores both `0x002254` and `PMC_ENABLE` on exit.
-- **M2**: `GR` (`0xC0C0` compute via `fecs`/`gpccs` microcode) + `CE` copy channel + SM61 `hello` kernel roundtrip (`256/256`).
+- **M2-hw Stage 4 (`gp10x-s4w`, `PASS` `256/256` on silicon!)**: Zero-Linux, zero-ACR, zero-FECS bare-metal **`CE2` (`0xC0B5`, `rl=5`)** async DMA copy verified on Quadro P2000 Mobile ([../../evidence/gp10x-s4w.txt](../../evidence/gp10x-s4w.txt); diagnostic trail `s4`..`s4v` in `../../evidence/gp10x-s4*.txt`):
+  - **`NVDEC` (`0x084000`) live with `bit 15`**: `CPUCTL = 0x10`, `HWCFG = 0x2040C028` → **all 5 `GP107` Falcons proven live**.
+  - **`CE2` `T0` result**: **`SEM=C0B50001 DST0=C0B50000 MATCH=256/256`**, `GP_PUT=1`, `GP_FETCH=1`, `PB_FETCH=PUT=0x00202040`, `PBDMA2=10011111 00000000` (cleanly idle), `FIFO_INTR=0`, `BIND_ERR=0`, `B1B rest=00000000`, `PMC_EN rest=40002121`.
+  - **Verified GP107 golden recipe** (backported to `gp10x_host.inc`): `0x002254 = 0x10000000`, `GMMU v2` leaf `KIND=0`, `INST_PDB_LO = pdb | 0xC06`, exact `dev_pbdma.ref.txt` `RAMFC` (`0x00`, `0x08/0x0C`, `0x10=0xFACE`, `0x14`, `0x48/0x4C`, `0x84=0x20000000`, `0x9C=0x100`, `0xFC=0x1C000000`), `RL5` before `ENABLE_SET`. Never toggle `PMC_ENABLE` bit 8 (`PFIFO`) or submit `count=0`.
+- **M2-hw Stage 5 (next)**: `ACR`/`HS` (`acr/ucode_load.bin` on `SEC2`) + `FECS`/`GPCCS` + **`GR` (`0xC0C0`)** + `sm61/dense/hello_sm61.inc` (`QMD V02_01` `256/256`).
 - **M3**: Wire up `00-engine/kernels/sm61/qwen35-moe` (full `4096 MiB` VRAM, no desktop compositor overhead).

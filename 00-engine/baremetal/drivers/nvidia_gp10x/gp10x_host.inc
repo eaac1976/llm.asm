@@ -6,22 +6,31 @@
 ; ============================================================================
 
 ; PFIFO / Runlist / CCSR BAR0 registers (Kepler/Maxwell/Pascal)
+%define NV_PFIFO_BAR1_BASE              0x002254    ; 0x10000000 avoids SNOOP_WITHOUT_BAR1
 %define NV_PFIFO_RUNLIST_BASE           0x002270
 %define NV_PFIFO_RUNLIST_SUBMIT         0x002274
 %define NV_PFIFO_ENG_RUNLIST_BASE       0x002284    ; + runlist_id * 8
 %define NV_PFIFO_ENG_RUNLIST_PENDING    (1 << 20)
-%define NV_PFIFO_CCSR_BASE              0x800000    ; + chid * 8
+%define NV_PFIFO_CCSR_BASE              0x800000    ; + chid * 8 (+4: ENABLE_SET=0x400, CLR=0x800)
 
-; Instance block (4 KiB RAMIN) offsets
+; Instance block (4 KiB RAMIN) offsets — verified on GP107 silicon (evidence/gp10x-s4w.txt)
+; Matches dev_pbdma.ref.txt 1-to-1!
 %define INST_SIZE                       0x1000
-%define INST_RAMFC_GP_GET               0x0088
-%define INST_RAMFC_GP_PUT               0x008C
-%define INST_RAMFC_GP_BASE_LO           0x0090
-%define INST_RAMFC_GP_BASE_HI           0x0094
+%define INST_RAMFC_GP_PUT               0x0000
+%define INST_RAMFC_USERD_LO             0x0008
+%define INST_RAMFC_USERD_HI             0x000C
+%define INST_RAMFC_SIGNATURE            0x0010
+%define INST_RAMFC_GP_GET               0x0014
+%define INST_RAMFC_GP_BASE_LO           0x0048
+%define INST_RAMFC_GP_BASE_HI           0x004C
+%define INST_RAMFC_PB_HEADER            0x0084
+%define INST_RAMFC_FORMATS              0x009C
+%define INST_RAMFC_CH_INFO              0x00FC
 %define INST_PDB_LO                     0x0200
 %define INST_PDB_HI                     0x0204
 %define INST_VA_LIMIT_LO                0x0208
 %define INST_VA_LIMIT_HI                0x020C
+%define INST_PDB_GP10X_FLAGS            ((1 << 11) | (1 << 10) | (1 << 2)) ; BIG64K|USE_VER2|VOL
 
 ; USERD doorbell offset (GPPut)
 %define USERD_GP_PUT                    0x008C
@@ -76,7 +85,8 @@ gp10x_host_build_inst:
     mov ecx, INST_SIZE / 8
     rep stosq
 
-    ; RAMFC: GP_GET=0, GP_PUT=0, GP_BASE_LO, GP_BASE_HI | (log2 << 16)
+    ; Exact dev_pbdma.ref.txt RAMFC (verified 256/256 on GP107 silicon!)
+    mov dword [r10 + INST_RAMFC_SIGNATURE], 0x0000FACE
     mov [r10 + INST_RAMFC_GP_BASE_LO], edx
     mov rax, rdx
     shr rax, 32
@@ -85,10 +95,14 @@ gp10x_host_build_inst:
     shl ecx, 16
     or  eax, ecx
     mov [r10 + INST_RAMFC_GP_BASE_HI], eax
+    mov dword [r10 + INST_RAMFC_PB_HEADER], 0x20000000
+    mov dword [r10 + INST_RAMFC_FORMATS], 0x00000100
+    mov dword [r10 + INST_RAMFC_CH_INFO], 0x1C000000
 
-    ; PDB_LO = (pdb_pa_lo & ~0xFFF) | (pdb_ap << 0)  [0=VID, 2=SYS_COH]
+    ; PDB_LO = (pdb_pa_lo & ~0xFFF) | BIG64K | USE_VER2 | VOL | pdb_ap [0=VID, 2=SYS_COH]
     mov eax, esi
     and eax, ~0xFFF
+    or  eax, INST_PDB_GP10X_FLAGS
     or  eax, r8d
     mov [r10 + INST_PDB_LO], eax
     mov rax, rsi

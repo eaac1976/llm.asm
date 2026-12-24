@@ -59,9 +59,13 @@ def main() -> int:
     inst = ctypes.create_string_buffer(b"\xAA" * 4096, 4096)
     rc = lib.gp10x_host_build_inst(inst, 0x0010_0000, 0x0002_0000_1000, 10, 0, 0x00FF_FFFF_FFFF)
     assert rc == 0
-    assert struct.unpack_from("<I", inst.raw, 0x0090)[0] == 0x0000_1000
-    assert struct.unpack_from("<I", inst.raw, 0x0094)[0] == ((10 << 16) | 0x02)
-    assert struct.unpack_from("<I", inst.raw, 0x0200)[0] == 0x0010_0000
+    assert struct.unpack_from("<I", inst.raw, 0x0010)[0] == 0x0000_FACE
+    assert struct.unpack_from("<I", inst.raw, 0x0048)[0] == 0x0000_1000
+    assert struct.unpack_from("<I", inst.raw, 0x004C)[0] == ((10 << 16) | 0x02)
+    assert struct.unpack_from("<I", inst.raw, 0x0084)[0] == 0x2000_0000
+    assert struct.unpack_from("<I", inst.raw, 0x009C)[0] == 0x0000_0100
+    assert struct.unpack_from("<I", inst.raw, 0x00FC)[0] == 0x1C00_0000
+    assert struct.unpack_from("<I", inst.raw, 0x0200)[0] == (0x0010_0000 | 0xC04)
     assert struct.unpack_from("<I", inst.raw, 0x0204)[0] == 0
     assert struct.unpack_from("<Q", inst.raw, 0x0208)[0] == 0x00FF_FFFF_FFFF
     assert struct.unpack_from("<I", inst.raw, 0x0000)[0] == 0  # zeroed

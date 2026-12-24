@@ -1,0 +1,23 @@
+# M2-hw Stage-4v 10-trial fresh-PFIFO sweep capture
+# Device: HP ZBook 15 G5 mobile workstation, Quadro P2000 Mobile (GP107GLM, 10de:1cba)
+# Image:  00-engine/baremetal/build/gp10x-s4/BOOTX64.EFI
+# SHA256: 5da1887fbff7278afe14d3ac7dfa8b3ab0cf253eead7ca24c3c3419fa98d3749
+# Source: \GP10XS4.LOG written directly to boot USB volume (2026-12-23)
+
+gp10x-s4v: CE2(0xC0B5) 10-trial fresh-PFIFO sweep
+NVDEC CPUCTL/HWCFG = 00000010 2040C028
+DMA pages @ PA = 84D05000
+GMMU v2 OK (6x4K sysmem mapped)
+PRE FI/PB2=00000000 10011111 00000000
+T0 S=00000000 D=00000000 M=0 PB=80000800 00040000
+  F=00000001 00000000 00000000 00000000 FI/BE=00000000 00000000
+T1..T9: S=0 D=0 M=0 PB=10011111 00000000
+  F=00000001 00000000 00000000 00000000 FI/BE=00000000 00000000
+B1B rest = 00000000 PMC_EN rest = 40002121
+
+# Key hardware findings:
+# - Toggling PMC_ENABLE bit 8 (PFIFO=0 -> 1) on GP107 disables PFIFO scheduling entirely
+#   (T1..T9 all stayed idle PB=10011111 with FI=0, BE=0, while F[0] stayed 1 from T0!).
+# - Therefore T0 was STILL the only variant ever executed on silicon (s4s/s4u/s4v all ran BASE!).
+# - Fix in s4w: NEVER toggle PFIFO bit 8 and NEVER send RL5 count=0; patch leaf PTEs to KIND=0
+#   once and run FULL_COMBO (BIG64K+KIND0+HDR_INC+RAMFC_FULL+RL5_FIRST) as T0 FIRST!

@@ -1,0 +1,23 @@
+# M2-hw Stage-4u ch0..9 sweep + PFIFO reset capture
+# Device: HP ZBook 15 G5 mobile workstation, Quadro P2000 Mobile (GP107GLM, 10de:1cba)
+# Image:  00-engine/baremetal/build/gp10x-s4/BOOTX64.EFI
+# SHA256: e941254ed6c8778c480a0a0c0715f24ccc28f523c5849ea39f5684a162a72b42
+# Source: \GP10XS4.LOG written directly to boot USB volume (2026-12-23)
+
+gp10x-s4u: CE2(0xC0B5) ch0..9 sweep + PFIFO reset
+NVDEC CPUCTL/HWCFG = 00000010 2040C028
+DMA pages @ PA = 84D05000
+GMMU v2 OK (6x4K sysmem mapped)
+PRE FI/PB2=00000000 10011111 00000000
+T0 S=00000000 D=00000000 M=0 PB=80000800 00040000
+  F=00000001 00000000 00000000 00000000 FI/BE=00000000 00000000
+T1..T9: S=0 D=0 M=0 PB=10011111 00000000
+  F=00000001 00000000 00000000 00000000 FI/BE=10000000 00000000
+B1B rest = 00000000 PMC_EN rest = 40002121
+
+# Key hardware findings:
+# - Fresh chid=0..9 cleared BIND_ERROR (BE=0 on all 10 trials!).
+# - After T0's empty runlist (count=0) teardown, FI jumped to 0x10000000 (bit 28 = MMU_FAULT),
+#   preventing T1..T9 from running on PBDMA2 (PB stayed idle 10011111 00000000).
+# - Fix in s4v: drop empty RL5 teardown and reset PFIFO (bit 8) + re-set BAR1_BASE (0x2254)
+#   between every trial so ALL 10 trials execute on a fresh hardware-reset PFIFO/PBDMA2/CE2!

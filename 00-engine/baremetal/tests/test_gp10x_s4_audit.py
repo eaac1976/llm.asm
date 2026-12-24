@@ -21,7 +21,8 @@ ALLOWED_SLOTS = {
     "SFS": {8},                # OpenVolume on LoadedImage->DeviceHandle only
     "File": {8, 16, 40, 80},   # Open, Close, Write, Flush (GP10XS4.LOG)
 }
-EXPECTED_WRITE_OFFS = {0x200, 0x2254, 0x2270, 0x2274, 0x800000, 0x800004}
+EXPECTED_WRITE_OFFS = {0x200, 0x2254, 0x2270, 0x2274, 0x44108}
+CCSR_LO, CCSR_HI = 0x800000, 0x80004C
 
 
 def disasm(path: Path):
@@ -105,8 +106,13 @@ def main() -> int:
     fn_lo, fn_hi = addr["bar0_write32_checked"], addr["wait_key"]
     mw_ins = [t for a, t in reach if fn_lo <= a < fn_hi]
     checked = {int(m.group(1), 16) for t in mw_ins if (m := re.match(r"cmp ecx, 0x([0-9a-f]+)$", t))}
-    check(len(mw) == 1 and fn_lo <= mw[0][0] < fn_hi and checked == EXPECTED_WRITE_OFFS,
-          f"single Mem.Write guarded by exact 6-offset allow-list: bad_diff={checked ^ EXPECTED_WRITE_OFFS}")
+    has_ccsr_lo = CCSR_LO in checked
+    has_ccsr_hi = CCSR_HI in checked
+    fixed = checked - {CCSR_LO, CCSR_HI}
+    has_align = any(t == "test cl, 0x3" for t in mw_ins)
+    check(len(mw) == 1 and fn_lo <= mw[0][0] < fn_hi
+          and fixed == EXPECTED_WRITE_OFFS and has_ccsr_lo and has_ccsr_hi and has_align,
+          f"single Mem.Write guarded by 5 offsets + aligned CCSR[0..9]: fixed_diff={fixed ^ EXPECTED_WRITE_OFFS} lo={has_ccsr_lo} hi={has_ccsr_hi} align={has_align}")
 
     for name, guid in FORBIDDEN_GUIDS.items():
         check(guid not in img, f"{name} absent")
