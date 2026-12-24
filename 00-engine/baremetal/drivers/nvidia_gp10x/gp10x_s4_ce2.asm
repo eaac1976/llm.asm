@@ -45,6 +45,13 @@
 %define TIMEOUT_100NS 600000000
 %define STALL_US 60000000
 %define WIDE_CHARS 160
+%define LOG_CAP 4096
+%define LI_DEVICE_HANDLE 24
+%define SFS_OPEN_VOLUME 8
+%define FILE_OPEN 8
+%define FILE_CLOSE 16
+%define FILE_WRITE 40
+%define FILE_FLUSH 80
 
 %define PMC_ENABLE_S4 (NV_PMC_ENABLE_PFIFO | NV_PMC_ENABLE_PGRAPH | NV_PMC_ENABLE_PMU | NV_PMC_ENABLE_SEC2 | NV_PMC_ENABLE_NVDEC | NV_PMC_ENABLE_CE2)
 
@@ -108,6 +115,7 @@ entry:
     push r15
     sub rsp,8
     cld
+    mov [img_handle],rcx
     mov rax,[rdx+ST_CON_IN]
     mov [con_in],rax
     mov rax,[rdx+ST_CON_OUT]
@@ -125,6 +133,7 @@ entry:
     jmp .wait
 .reloc_ok:
     call run_s4
+    call save_log_to_usb
 .wait:
     call wait_key
     say k_return
@@ -609,11 +618,18 @@ puts:
     push rsi
     push rdi
     lea rbx,[wide]
+    mov r10,[log_len]
+    lea r11,[log_buf]
 .ch:
     movzx eax,byte [rdi]
     inc rdi
     test eax,eax
     jz .end
+    cmp r10,LOG_CAP
+    jae .no_log
+    mov [r11+r10],al
+    inc r10
+.no_log:
     cmp eax,10
     jne .st
     mov word [rbx],13
@@ -624,9 +640,13 @@ puts:
     lea rax,[wide+(WIDE_CHARS-3)*2]
     cmp rbx,rax
     jb .ch
+    mov [log_len],r10
     call .fl
+    mov r10,[log_len]
+    lea r11,[log_buf]
     jmp .ch
 .end:
+    mov [log_len],r10
     call .fl
     pop rdi
     pop rsi
@@ -641,6 +661,65 @@ puts:
     call efi_call
     pop rdi
     lea rbx,[wide]
+    ret
+
+; Writes log_buf[0..log_len] to \GP10XS4.LOG on the EXACT boot USB volume
+; (LoadedImage->DeviceHandle -> SimpleFileSystem). Never touches NVMe/other disks.
+save_log_to_usb:
+    mov rdi,[img_handle]
+    lea rsi,[loaded_image_guid]
+    lea rdx,[loaded_img]
+    boot_call BS_HANDLE_PROTOCOL
+    test rax,rax
+    js .fail
+    mov rax,[loaded_img]
+    mov rdi,[rax+LI_DEVICE_HANDLE]
+    lea rsi,[sfs_guid]
+    lea rdx,[sfs_proto]
+    boot_call BS_HANDLE_PROTOCOL
+    test rax,rax
+    js .fail
+    mov rdi,[sfs_proto]
+    lea rsi,[fs_root]
+    mov rax,[rdi+SFS_OPEN_VOLUME]
+    call efi_call
+    test rax,rax
+    js .fail
+    mov rdi,[fs_root]
+    lea rsi,[fs_file]
+    lea rdx,[log_fname]
+    mov rcx,0x8000000000000003      ; READ | WRITE | CREATE
+    xor r8d,r8d
+    mov rax,[rdi+FILE_OPEN]
+    call efi_call
+    test rax,rax
+    js .close_root
+    mov rdi,[fs_file]
+    lea rsi,[log_len]
+    lea rdx,[log_buf]
+    mov rax,[rdi+FILE_WRITE]
+    call efi_call
+    push rax
+    mov rdi,[fs_file]
+    mov rax,[rdi+FILE_FLUSH]
+    call efi_call
+    mov rdi,[fs_file]
+    mov rax,[rdi+FILE_CLOSE]
+    call efi_call
+    pop rax
+    test rax,rax
+    js .close_root
+    mov rdi,[fs_root]
+    mov rax,[rdi+FILE_CLOSE]
+    call efi_call
+    say k_log_ok
+    ret
+.close_root:
+    mov rdi,[fs_root]
+    mov rax,[rdi+FILE_CLOSE]
+    call efi_call
+.fail:
+    say k_log_fail
     ret
 
 print_hex:
@@ -690,6 +769,13 @@ data_page:
 pci_io_guid: dd 0x4cf5b200
     dw 0x68b8,0x4ca5
     db 0x9e,0xec,0xb2,0x3e,0x3f,0x50,0x02,0x9a
+loaded_image_guid: dd 0x5b1b31a1
+    dw 0x9562,0x11d2
+    db 0x8e,0x3f,0x00,0xa0,0xc9,0x69,0x72,0x3b
+sfs_guid: dd 0x964e5b22
+    dw 0x6459,0x11d2
+    db 0x8e,0x39,0x00,0xa0,0xc9,0x69,0x72,0x3b
+log_fname: dw 'G','P','1','0','X','S','4','.','L','O','G',0
 hex_digits: db '0123456789ABCDEF'
 
 k_banner:     db 'gp10x-s4: NVDEC(bit15) + CE2(0xC0B5, rl=5) DMA copy test',10,0
@@ -712,6 +798,8 @@ k_pbdma:      db ' PBDMA0=',0
 k_fault:      db ' MMU_FLT=',0
 k_pmc_rest:   db 'PMC_EN rest = ',0
 k_sp:         db ' ',0
+k_log_ok:     db 'LOG saved: GP10XS4.LOG',10,0
+k_log_fail:   db 'LOG save failed (see screen above).',10,0
 k_wait:       db 'Press any key to return to firmware (60 s timeout).',10,0
 k_key:        db 'Key pressed.',10,0
 k_timeout:    db 'Timed out.',10,0
@@ -723,6 +811,12 @@ absolute data_end
 con_in:       resq 1
 con_out:      resq 1
 bs:           resq 1
+img_handle:   resq 1
+loaded_img:   resq 1
+sfs_proto:    resq 1
+fs_root:      resq 1
+fs_file:      resq 1
+log_len:      resq 1
 handle_count: resq 1
 handles:      resq 1
 pci_io:       resq 1
@@ -744,6 +838,7 @@ match_cnt:    resd 1
 mmio_val:     resd 1
 digits:       resb 24
 wide:         resw WIDE_CHARS
+log_buf:      resb LOG_CAP
 %imacro reserve_align 1
     resb (-($-image)) & (%1-1)
 %endmacro

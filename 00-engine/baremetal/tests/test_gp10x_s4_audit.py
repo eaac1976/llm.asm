@@ -11,7 +11,6 @@ BASE = 0x180000000
 FORBIDDEN_GUIDS = {
     "EFI_BLOCK_IO_PROTOCOL": bytes.fromhex("215b4e965964d2118e3900a0c969723b"),
     "EFI_DISK_IO_PROTOCOL": bytes.fromhex("89f334ce14bad2118e3900a0c969723b"),
-    "EFI_SIMPLE_FILE_SYSTEM_PROTOCOL": bytes.fromhex("225b4e965964d2118e3900a0c969723b"),
     "EFI_GLOBAL_VARIABLE": bytes.fromhex("61df4e8bfa95d211938a00a0c969723b"),
 }
 ALLOWED_SLOTS = {
@@ -19,6 +18,8 @@ ALLOWED_SLOTS = {
     "PciIo": {16, 24, 48},
     "ConOut": {8, 48},
     "ConIn": {8},
+    "SFS": {8},                # OpenVolume on LoadedImage->DeviceHandle only
+    "File": {8, 16, 40, 80},   # Open, Close, Write, Flush (GP10XS4.LOG)
 }
 EXPECTED_WRITE_OFFS = {0x200, 0x2270, 0x2274, 0x800000}
 
@@ -81,7 +82,7 @@ def main() -> int:
     check(len(ind) == 1 and ind[0][1] == "call rax" and addr["efi_call"] <= int(ind[0][0], 16) < addr["entry"],
           f"single indirect call inside efi_call only: {ind}")
 
-    glob = {addr[k]: n for k, n in [("bs", "BootServices"), ("pci_io", "PciIo"), ("con_out", "ConOut"), ("con_in", "ConIn")]}
+    glob = {addr[k]: n for k, n in [("bs", "BootServices"), ("pci_io", "PciIo"), ("con_out", "ConOut"), ("con_in", "ConIn"), ("sfs_proto", "SFS"), ("fs_root", "File"), ("fs_file", "File")]}
     regsrc, sites = {}, []
     for a, t in reach:
         m = re.match(r"mov (rdi|rax), qword ptr \[rip \+ 0x[0-9a-f]+\] # 0x([0-9a-f]+)", t)
