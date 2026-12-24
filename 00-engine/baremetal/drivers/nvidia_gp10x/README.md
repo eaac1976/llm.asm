@@ -33,7 +33,11 @@ To boot on a FAT32 USB stick, copy `build/nvprobe-gp10x/BOOTX64.EFI` to `/EFI/BO
 ## Milestones
 
 - **M0 (done on QEMU/OVMF)**: `nvprobe` (`GB20x` default and `-DPROBE_GP10X`) builds, passes `test_nvprobe_ro.py` (`0` failures), and boots cleanly in QEMU/KVM + OVMF over virtual USB FAT (`fat:ro:`).
-- **M0-hw (next)**: Boot `build/nvprobe-gp10x/BOOTX64.EFI` from USB on the P2000 laptop and capture BAR0/BAR1/BAR3 layout plus `PMC_BOOT_0`, `PMC_BOOT_42`, `PMC_ENABLE`, `MMU_LOCAL_MEM_RNG` (`0x100ce0`), `MMU_VPR_SCRUB` (`0x100cd0`), and Falcon `CPUCTL`/`HWCFG` registers (`SEC2`, `PMU`, `FECS`, `GPCCS`).
-- **M1**: Falcon/ACR secure boot (`nvdec/scrubber` if needed, `acr/ucode_load` on `PMU` or `SEC2` per Nouveau `gm200`/`gp102`/`gp107` ACR), `PFB`/`MMU` page tables, `PFIFO`/HOST channel setup.
+- **M0-hw (done on Quadro P2000 Mobile)**: Booted `build/nvprobe-gp10x/BOOTX64.EFI` from GPT+ESP USB (`SecureBoot disabled`) on real hardware. Full transcript and decode in [../../evidence/nvprobe-gp10x.txt](../../evidence/nvprobe-gp10x.txt):
+  - `BAR0` `16 MiB` (`0xEB000000`), `BAR1` `256 MiB` (`0xA0000000`, non-ReBAR), `BAR2` (`NV BAR3`) `32 MiB` (`0xB0000000`), `cmd=0x0007`.
+  - `PMC_BOOT_0 = 0x137000A1` (`GP107 A1`), `PMC_BOOT_42 = 0x137A1000` (`arch=0x13, impl=7`).
+  - `MMU_LOCAL_MEM_RNG = 0x207` → exact **`4096 MiB`** VRAM (`32 << (7+20)`, no ECC tax).
+  - `MMU_VPR_SCRUB = 0x00000003`, `PMC_ENABLE = 0x40002121`: **`PMU` (`0x10a000`) is live** (`PMU_CPUCTL = 0x20`, `PMU_HWCFG = 0x400E0100` → **`64 KiB` IMEM / `56 KiB` DMEM**), while `SEC2`, `FECS`, and `GPCCS` return `BADF1201`/`BADF1200` (in reset/clock-gated).
+- **M1 (next)**: Falcon/ACR secure boot (`nvdec/scrubber` if needed, `acr/ucode_load` on `PMU` or `SEC2` per Nouveau `gm200`/`gp102`/`gp107` ACR), `PFB`/`MMU` page tables, `PFIFO`/HOST channel setup.
 - **M2**: `GR` (`0xC0C0` compute via `fecs`/`gpccs` microcode) + `CE` copy channel + SM61 `hello` kernel roundtrip (`256/256`).
 - **M3**: Wire up `00-engine/kernels/sm61/qwen35-moe` (full `4096 MiB` VRAM, no desktop compositor overhead).

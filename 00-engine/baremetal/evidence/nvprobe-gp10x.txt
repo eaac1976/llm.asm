@@ -1,0 +1,46 @@
+# M0-hw real-hardware read-only probe transcript
+# Device: HP ZBook 15 G5 mobile workstation, Quadro P2000 Mobile (GP107GLM, 10de:1cba)
+# Image:  00-engine/baremetal/build/nvprobe-gp10x/BOOTX64.EFI (-DPROBE_GP10X)
+# SHA256: 81850737cfa569563bb3052649db99661898eed8396e93ab7731e7a72309b013
+# Media:  GPT + ESP (ef00) FAT32 USB, SecureBoot disabled, UEFI F9 boot
+# Transcribed verbatim from hardware screen capture (2026-12-23):
+
+nvprobe: read-only NVIDIA GPU probe in UEFI boot services
+No PCI config writes, no MMIO writes, no port I/O, no disk access.
+PCI I/O handles: 33
+display 0000:01:00.0 10DE:1CBA class 030000
+  command 0007 status 0010
+  BAR0 mem32 base 00000000EB000000 length 0000000001000000
+  BAR1 mem64 prefetchable base 00000000A0000000 length 0000000010000000
+  BAR2 mem64 prefetchable base 00000000B0000000 length 0000000002000000
+  BAR3 io base 0000000000004000 length 0000000000000080
+  PMC_BOOT_0         +000000 = 137000A1
+  PMC_BOOT_42        +000A00 = 137A1000 arch 13 impl 7
+  PMC_ENABLE         +000200 = 40002121
+  MMU_LOCAL_MEM_RNG  +100CE0 = 00000207
+  MMU_VPR_SCRUB      +100CD0 = 00000003
+  SEC2_CPUCTL        +084100 = BADF1201 (priv error)
+  SEC2_HWCFG         +084108 = BADF1201 (priv error)
+  SEC2_HWCFG2        +0840F4 = BADF1201 (priv error)
+  PMU_CPUCTL         +10A100 = 00000020
+  PMU_HWCFG          +10A108 = 400E0100
+  FECS_CPUCTL        +409100 = BADF1201 (priv error)
+  FECS_HWCFG         +409108 = BADF1201 (priv error)
+  GPCCS_CPUCTL       +41A100 = BADF1200 (priv error)
+  GPCCS_HWCFG        +41A108 = BADF1200 (priv error)
+Press any key to return to firmware (60 s timeout).
+
+# Decoded hardware facts:
+# - PCI cmd 0x0007 (IO + MEM + Bus Master already enabled by UEFI)
+# - BAR0: 16 MiB MMIO @ 0xEB000000
+# - BAR1: 256 MiB prefetchable VRAM window @ 0xA0000000 (non-ReBAR)
+# - BAR2 (NVIDIA BAR3): 32 MiB prefetchable @ 0xB0000000
+# - BAR3 (I/O): 128 B @ 0x4000
+# - PMC_BOOT_0 = 0x137000A1 -> GP107 stepping A1
+# - PMC_BOOT_42 = 0x137A1000 -> arch 0x13 (Pascal), impl 7 (GP107)
+# - MMU_LOCAL_MEM_RNG = 0x207 -> mag=0x20 (32), scale=7 -> 32 << (7+20) = 4096 MiB (no ECC tax)
+# - MMU_VPR_SCRUB = 0x00000003 (VPR/scrub status nonzero at cold boot)
+# - PMC_ENABLE = 0x40002121: PMU (0x10a000) is out of reset and readable;
+#   SEC2 (0x084000), FECS (0x409000), GPCCS (0x41a000) return BADF1201/BADF1200 (disabled/in reset)
+# - PMU_CPUCTL = 0x00000020
+# - PMU_HWCFG  = 0x400E0100 -> IMEM = 0x100 * 256 B = 64 KiB, DMEM = 0x0E0 * 256 B = 56 KiB
