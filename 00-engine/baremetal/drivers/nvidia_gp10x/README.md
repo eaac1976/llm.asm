@@ -54,6 +54,10 @@ To boot on a FAT32 USB stick, copy `build/nvprobe-gp10x/BOOTX64.EFI` to `/EFI/BO
   - `PRAMIN[1MiB]`: `0x00000000 -> 0xA55A1234` **`[PASS]`**.
   - `SEC2`, `PMU`, `FECS`, `GPCCS` `DMEM0`: all 4 **`[PASS]`** (`0xA55A1234`).
   - `SEC2_DMATRF = 0x2` (IDLE), `PMU_DMATRF = 0x2` (IDLE), `ENG_RUNLIST0 = 0x0` (idle), `SEC2_DMACTL = 0x1`.
-- **M2-hw Stage 3 (next)**: Combined checkpointed `BOOTX64.EFI` for `ACR`/`HS` + `FECS`/`GPCCS` + `PFIFO`/`GMMU v2` + `CE 0xC0B5` copy roundtrip (`256/256`) + `sm61/dense/hello_sm61.inc` (`QMD V02_01`), with strict allow-list audit and safe restore on exit.
+- **M2-hw Stage 3 (`gp10x-s3`, DONE on Quadro P2000 Mobile)**: Full transcript and decoded **`PTOP 0x022700`** table in [../../evidence/gp10x-s3.txt](../../evidence/gp10x-s3.txt):
+  - **`SEC2` & `PMU` `IMEM0` PIO `[PASS]`** (`0xA55A1234`); `FECS`/`GPCCS` `IMEM0` are HW write-protected (expected: loaded by `ACR` in LS mode).
+  - Exact silicon `PMC_ENABLE` reset bits & runlist IDs discovered from `PTOP`: `GR0` (`bit 12`, `rl=0`), `CE0` (`bit 6`, `rl=0`), `CE1` (`bit 7`, `rl=0`), `CE2` (`bit 21`, `rl=5`), `CE3` (`bit 22`, `rl=6`), `NVDEC` (`bit 15`, `rl=1`), `SEC2` (`bit 14`, `rl=3`).
+  - `PMC_ENABLE` cleanly restored (`0x40002121`).
+- **M2-hw Stage 4 (next)**: Bare-metal async **`CE2` (`0xC0B5`, `rl=5`, `bit 21`)** `256`-word VRAM→VRAM copy roundtrip over `GMMU v2` + `PFIFO` + `GPFIFO` + `RUNLIST` (no `ACR`/`FECS` needed!), plus `NVDEC` (`bit 15`) status check, followed by `ACR`/`HS` + `FECS`/`GPCCS` + `sm61/dense/hello_sm61.inc`.
 - **M2**: `GR` (`0xC0C0` compute via `fecs`/`gpccs` microcode) + `CE` copy channel + SM61 `hello` kernel roundtrip (`256/256`).
 - **M3**: Wire up `00-engine/kernels/sm61/qwen35-moe` (full `4096 MiB` VRAM, no desktop compositor overhead).

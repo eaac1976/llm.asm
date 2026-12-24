@@ -1,0 +1,48 @@
+# M2-hw Stage-3 real-hardware IMEM0 PIO + Status + PTOP table transcript
+# Device: HP ZBook 15 G5 mobile workstation, Quadro P2000 Mobile (GP107GLM, 10de:1cba)
+# Image:  00-engine/baremetal/build/gp10x-s3/BOOTX64.EFI
+# SHA256: 2e820394466164a9976b68b592864f38540e64221b5190be5ed76d37535514ed
+# Media:  GPT + ESP FAT32 USB, SecureBoot disabled, UEFI F9 boot
+# Transcribed verbatim from hardware screen capture (2026-12-23):
+
+gp10x-s3: IMEM0 PIO + MMU/WPR/BAR + PTOP table (restores all)
+Falcon IMEM0 PIO:
+  SEC2  IMEM0 orig=BADF1002 -> rd=A55A1234 [PASS]
+  PMU   IMEM0 orig=F0A00040 -> rd=A55A1234 [PASS]
+  FECS  IMEM0 orig=BADF1021 -> rd=BADF1021 [FAIL]
+  GPCCS IMEM0 orig=BADF1021 -> rd=00000000 [FAIL]
+Status (RO):
+  BAR1_BLOCK  = 000FFF00
+  BAR2_BLOCK  = 40000000
+  MMU_CTRL    = 00208001
+  MMU_CB0     = 00000000
+  MMU_CB4     = 02186060
+  MMU_CB8     = 00FFFEA0
+  MMU_CBC     = 00000005
+  PGRAPH_STAT = 00000000
+PTOP 0x022700 (non-zero):
+  00:8006183E 01:80000003 02:00400005 03:9C028C3E
+  04:8000004F 05:001040AD 06:A0030E3E 07:8000004F
+  08:041040B5 09:94A3AA3E 0A:8000004F 0B:081040DD
+  0C:84289E3E 0D:80000043 0E:00084015 12:8C679C3E
+  13:80000037 14:00087095 15:8848243E 16:8000003B
+  17:001C00CD 18:9000A63E 19:8000003B 1A:041CC08D
+  1B:98C52C3E 1C:8000004F 1D:0C1040E5
+PMC_EN rest = 40002121
+Press any key to return to firmware (60 s timeout).
+
+# Decoded PTOP table (GP107GLM silicon truth):
+#   GR0    type=0  eng=0  runlist=0  pmc_bit=12  addr=0x400000
+#   CE0    type=19 eng=7  runlist=0  pmc_bit=6   addr=0x104000 (inst 0)
+#   CE1    type=19 eng=8  runlist=0  pmc_bit=7   addr=0x104000 (inst 1)
+#   CE2    type=19 eng=5  runlist=5  pmc_bit=21  addr=0x104000 (inst 2, async CE)
+#   CE3    type=19 eng=6  runlist=6  pmc_bit=22  addr=0x104000 (inst 3, async CE)
+#   NVDEC  type=16 eng=1  runlist=1  pmc_bit=15  addr=0x084000
+#   SEC2   type=13 eng=3  runlist=3  pmc_bit=14  addr=0x087000
+#   NVENC0 type=14 eng=2  runlist=2  pmc_bit=18  addr=0x1C0000 (inst 0)
+#   NVENC1 type=14 eng=4  runlist=0  pmc_bit=19  addr=0x1CC000 (inst 1)
+#
+# Falcon IMEM0 findings:
+#   SEC2 & PMU IMEM0 PIO read/write [PASS] (ready to host ACR/HS microcode).
+#   FECS & GPCCS IMEM0 are write-protected by HW (loaded by ACR in LS mode).
+#   PMC_ENABLE restored cleanly: 0x40002121.

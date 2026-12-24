@@ -13,11 +13,26 @@
 %define NV_PMC_ENABLE           0x000200    ; M0-hw: 0x40002121
 %define NV_PMC_BOOT_42          0x000A00    ; M0-hw: 0x137A1000 (arch 0x13, impl 7)
 
-; Known NV_PMC_ENABLE bits (Pascal)
+; Known NV_PMC_ENABLE bits (GP107GLM silicon PTOP verified, evidence/gp10x-s3.txt)
+%define NV_PMC_ENABLE_CE0       (1 << 6)
+%define NV_PMC_ENABLE_CE1       (1 << 7)
 %define NV_PMC_ENABLE_PFIFO     (1 << 8)
 %define NV_PMC_ENABLE_PGRAPH    (1 << 12)
 %define NV_PMC_ENABLE_PMU       (1 << 13)
 %define NV_PMC_ENABLE_SEC2      (1 << 14)
+%define NV_PMC_ENABLE_NVDEC     (1 << 15)
+%define NV_PMC_ENABLE_NVENC0    (1 << 18)
+%define NV_PMC_ENABLE_NVENC1    (1 << 19)
+%define NV_PMC_ENABLE_CE2       (1 << 21)
+%define NV_PMC_ENABLE_CE3       (1 << 22)
+
+; GP107GLM PTOP runlist IDs (evidence/gp10x-s3.txt)
+%define GP107_RUNLIST_GR0       0
+%define GP107_RUNLIST_NVDEC     1
+%define GP107_RUNLIST_NVENC0    2
+%define GP107_RUNLIST_SEC2      3
+%define GP107_RUNLIST_CE2       5
+%define GP107_RUNLIST_CE3       6
 
 ; PBUS / PRAMIN (1 MiB sliding window over VRAM via BAR0)
 %define NV_PBUS_BAR0_WINDOW     0x001700    ; bits 23:0 = fb_addr >> 16
