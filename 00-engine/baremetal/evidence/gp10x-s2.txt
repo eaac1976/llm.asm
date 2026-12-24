@@ -1,0 +1,34 @@
+# M2-hw Stage-2 real-hardware PRAMIN VRAM + Falcon DMEM0 PIO transcript
+# Device: HP ZBook 15 G5 mobile workstation, Quadro P2000 Mobile (GP107GLM, 10de:1cba)
+# Image:  00-engine/baremetal/build/gp10x-s2/BOOTX64.EFI
+# SHA256: 9b4eb4993023247f966776fadbf1934652badb0fabf503ed9a78e93288751377
+# Media:  GPT + ESP FAT32 USB, SecureBoot disabled, UEFI F9 boot
+# Transcribed verbatim from hardware screen capture (2026-12-23):
+
+gp10x-s2: PRAMIN VRAM + Falcon DMEM0 PIO test (restores all writes)
+Zero STARTCPU, zero port I/O, zero disk. Strict BAR0 allow-list.
+PMC_EN orig  = 40002121
+PMC_EN new   = 40007121
+PRAMIN[1MiB] orig=00000000 -> rd=A55A1234 [PASS]
+  SEC2  DMEM0 orig=BADF1002 -> rd=A55A1234 [PASS]
+  PMU   DMEM0 orig=00100001 -> rd=A55A1234 [PASS]
+  FECS  DMEM0 orig=BADF1021 -> rd=A55A1234 [PASS]
+  GPCCS DMEM0 orig=00000000 -> rd=A55A1234 [PASS]
+  RUNLIST_BASE   = 00000000
+  RUNLIST_SUBMIT = 00500000
+  ENG_RUNLIST0   = 00000000
+  SEC2_DMACTL    = 00000001
+  SEC2_DMATRF    = 00000002
+  SEC2_MBOX0     = 00000000
+  PMU_DMACTL     = 00000000
+  PMU_DMATRF     = 00000002
+  PMU_MBOX0      = 00000000
+PMC_EN rest  = 40002121
+Press any key to return to firmware (60 s timeout).
+
+# Hardware facts proven:
+# - PMC_ENABLE RMW clean: 0x40002121 -> 0x40007121 -> 0x40002121 (exact restore)
+# - PRAMIN VRAM roundtrip PASS at FB offset 1 MiB (0x00000000 -> 0xA55A1234)
+# - All 4 Falcons (SEC2, PMU, FECS, GPCCS) accept and read back DMEM0 PIO writes [PASS]
+# - SEC2_DMATRF = 0x2 (IDLE), PMU_DMATRF = 0x2 (IDLE), ENG_RUNLIST0 = 0x0 (not pending)
+# - SEC2_DMACTL = 0x1 (REQUIRE_CTX set at reset), PMU_DMACTL = 0x0

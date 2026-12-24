@@ -49,6 +49,11 @@ To boot on a FAT32 USB stick, copy `build/nvprobe-gp10x/BOOTX64.EFI` to `/EFI/BO
   - `FECS` (`0x409000`): `CPUCTL = 0x10` (`HALTED`), `HWCFG = 0x20202060`
   - `GPCCS` (`0x41A000`): `CPUCTL = 0x10` (`HALTED`), `HWCFG = 0x20101830`
   - `NVDEC` (`0x084000`) remained `BADF1201` (needs a separate `PMC_ENABLE` bit outside `0x7100`).
-- **M2-hw Stage 2 (next)**: Standalone `BOOTX64.EFI` wiring `gp10x_acr.inc` + `gp10x_host.inc` + `fecs`/`gpccs` + `sm61/dense/hello_sm61.inc` (`QMD V02_01`) with strict MMIO allow-list audit before running on USB.
+- **M2-hw Stage 2 (`gp10x-s2`, DONE on Quadro P2000 Mobile)**: **5/5 `[PASS]`** — full transcript in [../../evidence/gp10x-s2.txt](../../evidence/gp10x-s2.txt):
+  - `PMC_ENABLE`: `0x40002121 -> 0x40007121 -> 0x40002121` (exact enable & restore).
+  - `PRAMIN[1MiB]`: `0x00000000 -> 0xA55A1234` **`[PASS]`**.
+  - `SEC2`, `PMU`, `FECS`, `GPCCS` `DMEM0`: all 4 **`[PASS]`** (`0xA55A1234`).
+  - `SEC2_DMATRF = 0x2` (IDLE), `PMU_DMATRF = 0x2` (IDLE), `ENG_RUNLIST0 = 0x0` (idle), `SEC2_DMACTL = 0x1`.
+- **M2-hw Stage 3 (next)**: Combined checkpointed `BOOTX64.EFI` for `ACR`/`HS` + `FECS`/`GPCCS` + `PFIFO`/`GMMU v2` + `CE 0xC0B5` copy roundtrip (`256/256`) + `sm61/dense/hello_sm61.inc` (`QMD V02_01`), with strict allow-list audit and safe restore on exit.
 - **M2**: `GR` (`0xC0C0` compute via `fecs`/`gpccs` microcode) + `CE` copy channel + SM61 `hello` kernel roundtrip (`256/256`).
 - **M3**: Wire up `00-engine/kernels/sm61/qwen35-moe` (full `4096 MiB` VRAM, no desktop compositor overhead).
