@@ -2,7 +2,7 @@
 
 Pure x86-64 NASM + hand-assembled Pascal `SM61` SASS engine for dense **Qwen3.5** text and multimodal (VL) models (`Q4_K`, `Q5_K`, `Q6_K`, `F32`, `Q8_0` small projections, plus `F16`/`F32` `mmproj` ViT) over Linux NVRM.
 
-- **Binary**: `build/qwen35` (`232 KiB` static ELF, zero `libc`, zero `libcuda.so`, zero runtime `ptxas`/`nvcc`)
+- **Binary**: `build/qwen35` (`230 KiB` static ELF, zero `libc`, zero `libcuda.so`, zero runtime `ptxas`/`nvcc`)
 - **SASS invariants**: `38/38` SM61 kernels verified via `make test-sass` (`0` register spills, `0 c[0x2]`)
 - **Hardware verified**: Quadro P2000 (`GP107`, `4096 MiB`, `SM61`, 6 SMs, `96.1 GB/s` theoretical / `77.9 GB/s` `u32` copy ceiling, `0 Xid`)
 
@@ -17,6 +17,9 @@ make test-sass
 
 # Multimodal / VL inference (PPM P6 image, W/H multiples of 32, <= 1536)
 ./build/qwen35 -m Qwen3.5-2B-Q4_K_M.gguf --mmproj mmproj-F16.gguf --image scene.ppm --gpu 0 --kv-fp16 --max-seq 512 --prefill-chunk 256 --no-think -p "Describe the image." -n 64
+
+# Convenience wrapper for PNG/JPG/WebP/PPM (auto-resize + auto --max-seq)
+./vl_run.py scene.png -m 4b --max-dim 1024 -p "Describe the image." -n 160
 
 # Benchmark
 ./build/qwen35 -m Qwen3.5-0.8B-Q4_K_M.gguf --gpu 0 --kv-fp16 --max-seq 512 --prefill-chunk 512 --bench
@@ -50,6 +53,7 @@ Beats `llama.cpp` CUDA on **10/12** metrics and sits at `0.99×` on the remainin
 1. **Native Multimodal / VL (`host_vision.asm` + `ptx/k_vit_*.ptx`)**:
    - Loads `mmproj-F16.gguf` (`clip` / `qwen3vl_merger`, `F16`/`F32`, `spatial_merge_size=2`, `patch_size=16`).
    - Uses a short-lived `fork()` + `wait4()` child encoder (`vis_encode_fork`) with a `MAP_SHARED` buffer (`4 KiB` header + up to `24 MiB` embeddings, images up to `1536×1536` px, `VIS_MAX_SIDE = 96`, `VIS_CS_MAX_POS = 96`), flushing per ViT block to stay under the 3 s GPU watchdog. The child runs the ViT and exits so the kernel NVRM driver unconditionally reclaims 100 % of ViT VRAM (`~650 MiB` on `2B`/`4B`) before the LLM weights load.
+   - `k_vit_attn_64` uses tiled shared-memory FlashAttention (`block=256`, `TILE=16`, `ld.global.v4.f32` K/V loads, `1600B`, `32` regs, `8192B` smem, `0` spills), matching the untiled kernel to `gcos = 1.000000000` (`mean_abs = 4.20e-7`) and cutting `4B` `1280×864` total wall time from `23.76 s` to `19.11 s` (`-19.6 %`).
    - Verified on `Qwen3.5-0.8B` (`700 MiB`), `Qwen3.5-2B` (`1.81 GiB`), and `Qwen3.5-4B` (`2.60 GiB` + `642 MiB` `mmproj-F16.gguf`): exact 4-quadrant (`256×256`, `8×8`), asymmetric (`512×384`, `16×12`), `1024×672` (`672` tokens, `gcos = 0.999964` vs `llama.cpp` CUDA), and `1280×864` (`1080` tokens) on the desktop P2000, `0 Xid`.
 2. **Long Context (`position >= 512`)**:
    - `k_attn_gate_256_stripes` (8 KV stripes, `48` regs, `4128B` smem) + `k_attn_merge_stripes` (`31` regs, `0B` smem).

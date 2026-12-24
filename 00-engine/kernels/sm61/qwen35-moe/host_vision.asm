@@ -1032,12 +1032,12 @@ vis_init_and_encode:
     mov eax,[vis_nhead]
     mov [grid_y],eax
     mov dword [grid_z],1
-    mov dword [k_block_x],128
+    mov dword [k_block_x],256
     mov dword [k_regs],32
-    mov dword [k_shmem],0
+    mov dword [k_shmem],8192
     mov esi,[vis_ntok]
-    add esi,3
-    shr esi,2
+    add esi,7
+    shr esi,3
     mov edi,k_vit_attn_64
     call launch_ex
     call flush_graph
