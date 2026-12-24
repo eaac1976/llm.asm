@@ -5,8 +5,10 @@
 %define VIS_MAX_LAYERS 32
 %define VIS_MAX_TENSORS 512
 %define VIS_MAX_DIM 1024
-%define VIS_MAX_SIDE 48         ; 768 / 16 = 48
-%define VIS_CS_MAX_POS 64
+%define VIS_MAX_SIDE 96         ; 1536 / 16 = 96
+%define VIS_MAX_DIM_PX (VIS_MAX_SIDE * 16)
+%define VIS_CS_MAX_POS 96
+%define VIS_OUT_MAX_BYTES (24<<20)
 %define VIS_TOK_START 248053
 %define VIS_TOK_END   248054
 %define VIS_TOK_IMG   248056
@@ -49,7 +51,7 @@ vis_tn_mm2w:    db 'mm.2.weight',0
 vis_tn_mm2b:    db 'mm.2.bias',0
 
 vis_err_mmproj: db 'vision: bad mmproj GGUF',10,0
-vis_err_img:    db 'vision: bad PPM P6 image (need W,H multiples of 32, <= 768)',10,0
+vis_err_img:    db 'vision: bad PPM P6 image (need W,H multiples of 32, <= 1536)',10,0
 vis_err_dim:    db 'vision: unsupported mmproj dims',10,0
 vis_err_proj:   db 'vision: mmproj projection_dim != model dim',10,0
 vis_msg_ok:     db '[vision] encoded ',0
@@ -64,7 +66,8 @@ vis_f_half:     dd 0.5
 vis_f_inv1275:  dd 0.007843137718737125   ; 1.0 / 127.5
 vis_f_scale64:  dd 0.125                  ; 1.0 / sqrt(64)
 vis_f_theta:    dq 0.5623413251903491     ; 10000^(-1/16) in f64
-vis_abs_mask:   dd 0x7fffffff
+align 16
+vis_abs_mask:   dd 0x7fffffff,0,0,0
 
 section .bss
 vis_mmproj_path: resq 1
@@ -697,18 +700,18 @@ vis_init_and_encode:
     inc rsi             ; skip single whitespace byte after "255"
     mov r15,rsi         ; rgb pixel base
 
-    ; Validate dims: multiple of 32, <= 768
+    ; Validate dims: multiple of 32, <= VIS_MAX_DIM_PX (1536)
     mov rax,[vis_img_w]
     test rax,rax
     jz .bad_img
-    cmp rax,768
+    cmp rax,VIS_MAX_DIM_PX
     ja .bad_img
     test rax,31
     jnz .bad_img
     mov rcx,[vis_img_h]
     test rcx,rcx
     jz .bad_img
-    cmp rcx,768
+    cmp rcx,VIS_MAX_DIM_PX
     ja .bad_img
     test rcx,31
     jnz .bad_img
@@ -777,13 +780,13 @@ vis_init_and_encode:
     add rdi,255
     and rdi,~255
     mov [vis_out_bytes],rdi
-    cmp rdi,8<<20
+    cmp rdi,VIS_OUT_MAX_BYTES
     ja fail_gpu
     xor esi,esi
     call alloc_checked
     mov [vis_out_va],rax
-    ; vis_cs: 64*16*8 = 8192 B
-    mov edi,8192
+    ; vis_cs: VIS_CS_MAX_POS*16*8
+    mov edi,VIS_CS_MAX_POS*16*8
     xor esi,esi
     call alloc_checked
     mov [vis_cs_va],rax
@@ -1037,6 +1040,7 @@ vis_init_and_encode:
     shr esi,2
     mov edi,k_vit_attn_64
     call launch_ex
+    call flush_graph
 
     ; attn_out + residual: vis_tmp -> += vis_x
     mov rax,[vis_tmp_va]
@@ -1116,6 +1120,7 @@ vis_init_and_encode:
     mov [args+0x28],eax
     mov dword [args+0x2c],1
     call vis_launch_gemm
+    call flush_graph
 
     inc r12
     jmp .blk_lp
@@ -1246,7 +1251,7 @@ vis_init_and_encode:
     jmp fatal
 
 ; vis_encode_fork: run ViT encoder in a short-lived child process sharing a MAP_SHARED
-; buffer (4 KiB metadata header + up to 8 MiB visual embeddings). When the child exits,
+; buffer (4 KiB metadata header + up to 24 MiB visual embeddings). When the child exits,
 ; the kernel NVRM driver unconditionally reclaims 100% of ViT VRAM (~650 MiB on 2B/4B).
 vis_encode_fork:
     push rbx
@@ -1254,7 +1259,7 @@ vis_encode_fork:
     sub rsp,16
     ; MAP_SHARED | MAP_ANONYMOUS = 0x21, PROT_RW = 3
     xor edi,edi
-    mov esi,(8<<20)+4096
+    mov esi,VIS_OUT_MAX_BYTES+4096
     mov edx,3
     mov r10d,0x21
     mov r8,-1

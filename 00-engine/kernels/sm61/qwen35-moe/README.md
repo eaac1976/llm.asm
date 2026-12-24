@@ -15,7 +15,7 @@ make test-sass
 # Text inference (supports pos >= 512 via striped attention)
 ./build/qwen35 -m Qwen3.5-0.8B-Q4_K_M.gguf --gpu 0 --kv-fp16 --max-seq 2048 --prefill-chunk 256 --no-think -p "Name the capital of France." -n 24
 
-# Multimodal / VL inference (PPM P6 image, W/H multiples of 32, <= 768)
+# Multimodal / VL inference (PPM P6 image, W/H multiples of 32, <= 1536)
 ./build/qwen35 -m Qwen3.5-2B-Q4_K_M.gguf --mmproj mmproj-F16.gguf --image scene.ppm --gpu 0 --kv-fp16 --max-seq 512 --prefill-chunk 256 --no-think -p "Describe the image." -n 64
 
 # Benchmark
@@ -49,8 +49,8 @@ Beats `llama.cpp` CUDA on **10/12** metrics and sits at `0.99×` on the remainin
 
 1. **Native Multimodal / VL (`host_vision.asm` + `ptx/k_vit_*.ptx`)**:
    - Loads `mmproj-F16.gguf` (`clip` / `qwen3vl_merger`, `F16`/`F32`, `spatial_merge_size=2`, `patch_size=16`).
-   - Uses a short-lived `fork()` + `wait4()` child encoder (`vis_encode_fork`) with a `MAP_SHARED` buffer (`4 KiB` header + up to `8 MiB` embeddings): the child runs the ViT and exits so the kernel NVRM driver unconditionally reclaims 100 % of ViT VRAM (`~650 MiB` on `2B`/`4B`) before the LLM weights load.
-   - Verified on `Qwen3.5-0.8B` (`700 MiB`), `Qwen3.5-2B` (`1.81 GiB`), and `Qwen3.5-4B` (`2.60 GiB` + `642 MiB` `mmproj-F16.gguf`): exact 4-quadrant (`256×256`, `8×8`) and asymmetric (`512×384`, `16×12`) localization on the desktop P2000, `0 Xid`.
+   - Uses a short-lived `fork()` + `wait4()` child encoder (`vis_encode_fork`) with a `MAP_SHARED` buffer (`4 KiB` header + up to `24 MiB` embeddings, images up to `1536×1536` px, `VIS_MAX_SIDE = 96`, `VIS_CS_MAX_POS = 96`), flushing per ViT block to stay under the 3 s GPU watchdog. The child runs the ViT and exits so the kernel NVRM driver unconditionally reclaims 100 % of ViT VRAM (`~650 MiB` on `2B`/`4B`) before the LLM weights load.
+   - Verified on `Qwen3.5-0.8B` (`700 MiB`), `Qwen3.5-2B` (`1.81 GiB`), and `Qwen3.5-4B` (`2.60 GiB` + `642 MiB` `mmproj-F16.gguf`): exact 4-quadrant (`256×256`, `8×8`), asymmetric (`512×384`, `16×12`), `1024×672` (`672` tokens, `gcos = 0.999964` vs `llama.cpp` CUDA), and `1280×864` (`1080` tokens) on the desktop P2000, `0 Xid`.
 2. **Long Context (`position >= 512`)**:
    - `k_attn_gate_256_stripes` (8 KV stripes, `48` regs, `4128B` smem) + `k_attn_merge_stripes` (`31` regs, `0B` smem).
    - `max_abs = 1.024e-8` vs single-CTA reference at `pos=700`; `FALCON42` needle retrieval verified at `pos > 512` on `0.8B`/`2B` (`--max-seq 2048`) and `4B` (`--max-seq 1024`), `0 Xid`.
@@ -61,5 +61,5 @@ Beats `llama.cpp` CUDA on **10/12** metrics and sits at `0.99×` on the remainin
 ## Current Limitations
 
 - **Dense only**: MoE router/grouped-expert kernels remain `SM61_STUB`s.
-- **Image input format**: Accepts raw PPM `P6` (`W, H` multiples of 32, `<= 768`); no PNG/JPEG decoder built into the zero-libc binary.
+- **Image input format**: Accepts raw PPM `P6` (`W, H` multiples of 32, `<= 1536`); no PNG/JPEG decoder built into the zero-libc binary.
 - **Configurable `CHUNK`**: Build with `-DCHUNK=128` (or `64`) via NASM if tighter VRAM budgets are needed (default `512`).
